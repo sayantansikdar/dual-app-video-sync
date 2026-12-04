@@ -8,6 +8,10 @@ One **Controller** drives video playback on any number of **Displays** (tabs, wi
 
 ![Controller](docs/controller.png)
 
+Uploading your own video: it appears in the Media Pool for every Controller and plays in sync on every Display.
+
+![Upload](docs/upload.png)
+
 ## Quick start
 
 ```bash
@@ -18,7 +22,7 @@ npm run dev          # Vite on :5173, realtime server on :8787 (in-memory store)
 Open http://localhost:5173, click **Open controller**, then **Open display** two or more times (or open `http://localhost:5173/display` anywhere). Put two Displays side by side: the clips carry a burned-in timecode, a sweeping bar and a beep every second, so sync can be judged by eye and ear, not just by the numbers.
 
 ```bash
-npm test             # 44 unit + integration tests (vitest)
+npm test             # 57 unit + integration tests (vitest)
 npm run typecheck
 npm run build && npm start   # production build + realtime server in one Node process on :3000
 REDIS_URL=redis://... npm start   # same, with state in Redis (for several instances)
@@ -57,6 +61,7 @@ A single Next.js app would also have worked, but Next has no first-class WebSock
 ```ts
 interface PlaybackState {
   videoId: string;
+  video: VideoInfo;          // embedded: duration + source, so uploads need no client-side catalog
   status: 'playing' | 'paused';
   positionMs: number;        // position at the anchor
   anchorServerTime: number;  // server epoch ms at which positionMs holds
@@ -135,6 +140,17 @@ Measured locally (two Chrome Displays, sync-pattern clip): steady-state drift ±
 - **Autoplay:** Displays start muted, which every browser allows. If `play()` is still rejected, the Display shows "click to start" and reports `blocked`.
 - **Validation:** client IDs are `[A-Za-z0-9_-]{1,40}`, messages are capped at 16 KB, roles are enforced (Displays cannot send commands), malformed reports are dropped, and a report whose `sampledAt` is more than 5 s from server time falls back to arrival time.
 
+## Uploading your own videos
+
+The Controller's Media Pool has an **Upload** button (drag and drop works too). The pipeline:
+
+1. **Check in the browser first.** The file is opened in an off-screen `<video>`. If this browser cannot decode it, it is refused before a single byte is uploaded, because it would fail on the Displays too. The same step reads the duration and captures a thumbnail.
+2. **Stream to the realtime server** (`POST /api/videos`, raw body, title and duration in the query string). `XMLHttpRequest` is used for upload progress, and the upload can be cancelled. The server streams to disk (never into memory), enforces 200 MB, checks the container signature (MP4/MOV `ftyp`, WebM EBML, Ogg `OggS`) so a renamed non-video is refused, and only then publishes it.
+3. **Catalog fan-out.** The server publishes a `catalog` event and every Controller's Media Pool updates.
+4. **Play it like any clip.** `load` embeds the upload's `VideoInfo` in the authoritative state, so Displays get the source URL and the duration (needed to clamp the timeline) from the state itself. They stream it from `GET /api/media/:file` with HTTP range support, so seeking and drift correction behave exactly as with the built-in clips.
+
+Guard rails: at most 12 uploads / 1 GB are kept (the oldest one *not on air* is evicted first), the clip on air cannot be removed, titles are sanitised, uploads honour `ALLOWED_ORIGINS`, and seeks that merely obey a command are logged as *cues*, not counted as drift corrections.
+
 ## Protocol
 
 JSON over one WebSocket at `/api/ws` (`shared/protocol.ts`):
@@ -147,17 +163,18 @@ JSON over one WebSocket at `/api/ws` (`shared/protocol.ts`):
 | `report {…}` (display, 1 Hz + events) | `state {state}` (broadcast) |
 | `resync / identify / forget {clientId}` (controller) | `display {status}`, `display-removed` (to controllers) |
 | | `resync`, `identify` (to one display) |
+| | `catalog {videos}` (to controllers, after uploads change) |
 
-`GET /api/state` returns the authoritative state and all known Displays as JSON, and `GET /api/health` reports which store is active (both CORS-open, read-only). Browser WebSocket origins can be restricted with `ALLOWED_ORIGINS`.
+HTTP: `GET /api/videos` (catalog), `POST /api/videos?title=&durationMs=` (upload), `POST /api/videos/:id/poster`, `DELETE /api/videos/:id`, `GET /api/media/:file` (range-capable). `GET /api/state` returns the authoritative state and all known Displays as JSON, and `GET /api/health` reports which store is active (both CORS-open, read-only). Browser WebSocket origins can be restricted with `ALLOWED_ORIGINS`.
 
 ## Project layout
 
 ```
 shared/     playback model, protocol, correction policy, clock sync, video catalog (used by both sides)
-server/     hub (connection + command logic), stores (memory, Redis), http/ws glue, local server
+server/     hub (connection + command logic), stores (memory, Redis), media library (uploads), http/ws glue, local server
 render.yaml Render blueprint for the realtime server; .github/workflows/pages.yml builds the frontend for Pages
 src/        React app: pages/Controller, pages/Display, lib/syncPlayer, lib/realtime, lib/useSession
-tests/      playback + policy + clock unit tests, two-instance WebSocket integration tests
+tests/      playback + policy + clock unit tests, two-instance WebSocket integration tests, upload pipeline tests
 scripts/    make-videos.sh: generates the timecoded test clips with ffmpeg
 ```
 
@@ -170,7 +187,10 @@ scripts/    make-videos.sh: generates the timecoded test clips with ffmpeg
 - **Server clocks.** Instances use their own NTP-synced clocks, which agree to a few ms. Tighter needs would require a single time authority.
 - **Clip end.** Playback stops at the end of a clip (no loop or playlist).
 - **Browser limits.** `currentTime` precision is reduced in some privacy modes (e.g. Firefox `resistFingerprinting`), and Safari on iOS may refuse to change `playbackRate` on low-power devices, which leaves only hard seeks there.
-- **Video hosting.** Clips are self-hosted static files (same origin, HTTP range requests, keyframe every 0.5 s for fast seeks), not adaptive streaming.
+- **Video hosting.** Built-in clips are static files (HTTP range requests, keyframe every 0.5 s for fast seeks), not adaptive streaming.
+- **Uploads are not durable on the free host.** They live on the server's disk, which Render's free tier wipes on restart, redeploy or sleep. The in-memory session resets at the same moment, so nothing points at a missing file, but uploads have to be redone. Object storage (S3/R2) for the files is the production fix; the catalog already stores only URLs. With several server instances, uploads need that shared storage too.
+- **Uploaded files are played as-is.** No transcoding, so a file with sparse keyframes seeks more slowly (the learned seek latency absorbs part of it), and a codec one Display's browser lacks (e.g. HEVC) fails only there and shows as an error on the Controller.
+- **Uploads are unauthenticated**, like the controls. Size and count caps bound the abuse.
 
 ## What I would do next
 

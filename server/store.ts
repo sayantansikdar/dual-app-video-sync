@@ -13,7 +13,8 @@ export type BusEvent =
   | { kind: 'display-removed'; clientId: string }
   | { kind: 'replaced'; clientId: string; connId: string }
   | { kind: 'resync'; clientId: string }
-  | { kind: 'identify'; clientId: string };
+  | { kind: 'identify'; clientId: string }
+  | { kind: 'catalog' };
 
 export interface Store {
   readonly mode: StoreMode;

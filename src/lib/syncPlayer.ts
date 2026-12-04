@@ -2,19 +2,21 @@ import {
   durationOf,
   expectedPosition,
   isPendingStart,
+  stateVideo,
   type PlaybackState,
 } from '../../shared/playback.js';
 import type { CorrectionKind, DisplayReport, PlayerState } from '../../shared/protocol.js';
 import { decide, median, SYNC, updateSeekLatency, updateStartLatency } from '../../shared/sync.js';
-import { getVideo } from '../../shared/videos.js';
 import { createTicker, type Ticker } from './ticker.js';
-import { appPath } from './paths.js';
+import { mediaUrl } from './media.js';
 
 const TICK_MS = 250;
+/** A seek within this long after a command counts as obeying it (a cue). */
+const CUE_WINDOW_MS = 3000;
 const DRIFT_WINDOW = 3;
 
 export interface SyncEvent {
-  kind: 'seek' | 'rate' | 'resync' | 'load' | 'blocked' | 'error';
+  kind: 'seek' | 'cue' | 'rate' | 'resync' | 'load' | 'blocked' | 'error';
   driftMs: number | null;
   detail: string;
 }
@@ -54,6 +56,13 @@ export class SyncPlayer {
   private seekLatencyMs: number = SYNC.INITIAL_SEEK_LATENCY_MS;
   /** Set after a corrective seek while playing; used to learn seek latency. */
   private seekProbe: { at: number } | null = null;
+  /**
+   * When the last command arrived (server time). The first seek shortly after
+   * a command is a cue, i.e. obeying the command (go to 0:21, pause on this
+   * frame), not a drift correction, so it is not counted or reported as one.
+   */
+  private commandAt = 0;
+  private cueUsed = true;
   private startLatencyMs: number = SYNC.INITIAL_START_LATENCY_MS;
   /** Set when play() is called ahead of a start anchor; used to learn start latency. */
   private startProbe: { anchor: number } | null = null;
@@ -92,6 +101,8 @@ export class SyncPlayer {
     const versionChanged = !this.state || next.version !== this.state.version || next.epoch !== this.state.epoch;
     this.state = next;
     if (versionChanged) {
+      this.commandAt = this.serverNow();
+      this.cueUsed = false;
       // A deliberate command: the old drift history is meaningless and the
       // seek cooldown must not delay obeying it.
       this.lastSeekAt = 0;
@@ -176,7 +187,7 @@ export class SyncPlayer {
     if (!state) return;
 
     if (this.loadedVideoId !== state.videoId) {
-      this.load(state.videoId);
+      this.load(state);
       return;
     }
     if (video.error) {
@@ -333,13 +344,20 @@ export class SyncPlayer {
 
   private seekTo(targetMs: number, whilePlaying: boolean, detail: string, kind: 'seek' | 'resync' = 'seek') {
     const driftBefore = this.lastDrift;
+    const now = this.serverNow();
+    const isCue = kind === 'seek' && !this.cueUsed && now - this.commandAt < CUE_WINDOW_MS;
     this.video.currentTime = Math.max(0, targetMs) / 1000;
-    this.lastSeekAt = this.serverNow();
+    this.lastSeekAt = now;
     this.driftWindow = [];
     this.correcting = false;
     this.setRate(1);
+    this.seekProbe = whilePlaying ? { at: now } : null;
+    if (isCue) {
+      this.cueUsed = true;
+      this.onEvent({ kind: 'cue', driftMs: null, detail: `cue to ${fmt(targetMs)}` });
+      return;
+    }
     this.seekCount++;
-    this.seekProbe = whilePlaying ? { at: this.lastSeekAt } : null;
     this.markCorrection('seek', driftBefore ?? 0);
     this.onEvent({ kind, driftMs: driftBefore, detail });
   }
@@ -361,19 +379,19 @@ export class SyncPlayer {
     );
   }
 
-  private load(videoId: string) {
-    const info = getVideo(videoId);
-    this.loadedVideoId = videoId;
+  private load(state: PlaybackState) {
+    const info = stateVideo(state);
+    this.loadedVideoId = state.videoId;
     this.lastError = null;
     this.driftWindow = [];
     this.lastDrift = null;
     this.correcting = false;
     if (!info) {
-      this.lastError = `unknown video ${videoId}`;
+      this.lastError = `unknown video ${state.videoId}`;
       return;
     }
     this.video.pause();
-    this.video.src = appPath(info.src);
+    this.video.src = mediaUrl(info);
     this.video.playbackRate = 1;
     this.video.load();
     this.onEvent({ kind: 'load', driftMs: null, detail: `loading ${info.title}` });

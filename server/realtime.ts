@@ -1,7 +1,9 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { MAX_MESSAGE_BYTES, WS_PATH } from '../shared/protocol.js';
+import { UPLOAD_LIMITS } from '../shared/videos.js';
 import { Hub } from './hub.js';
+import { MediaLibrary, UploadError } from './media.js';
 import { RedisStore } from './redisStore.js';
 import { MemoryStore, type Store } from './store.js';
 
@@ -16,7 +18,7 @@ export function createStoreFromEnv(): Store {
 // One hub per process, created lazily.
 let hub: Hub | null = null;
 export function getHub(): Hub {
-  hub ??= new Hub(createStoreFromEnv());
+  hub ??= new Hub(createStoreFromEnv(), Date.now, new MediaLibrary());
   return hub;
 }
 
@@ -64,7 +66,15 @@ export async function handleApiRequest(
   res: ServerResponse,
   getHubFn: () => Hub = getHub,
 ): Promise<boolean> {
-  const path = (req.url ?? '').split('?')[0].replace(/\/+$/, '');
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const path = url.pathname.replace(/\/+$/, '');
+  if (!path.startsWith('/api/')) return false;
+  const method = req.method ?? 'GET';
+
+  if (method === 'OPTIONS') {
+    res.writeHead(204, CORS_PREFLIGHT).end();
+    return true;
+  }
   if (path === WS_PATH) {
     sendJson(res, 426, { error: 'This endpoint only accepts WebSocket upgrades.' });
     return true;
@@ -73,7 +83,93 @@ export async function handleApiRequest(
     await respondSnapshot(res, path === '/api/health' ? 'health' : 'state', getHubFn);
     return true;
   }
-  return false;
+
+  const media = getHubFn().media;
+  const mediaFile = /^\/api\/media\/([^/]+)$/.exec(path);
+  if (mediaFile && media && (method === 'GET' || method === 'HEAD')) {
+    await media.serve(req, res, mediaFile[1]);
+    return true;
+  }
+
+  if (path === '/api/videos' && method === 'GET') {
+    sendJson(res, 200, { videos: getHubFn().catalog() });
+    return true;
+  }
+
+  const poster = /^\/api\/videos\/([^/]+)\/poster$/.exec(path);
+  const one = /^\/api\/videos\/([^/]+)$/.exec(path);
+  const mutating =
+    (path === '/api/videos' && method === 'POST') || (poster && method === 'POST') || (one && method === 'DELETE');
+  if (!mutating) {
+    sendJson(res, 404, { error: 'not found' });
+    return true;
+  }
+  if (!media) {
+    sendJson(res, 501, { error: 'Uploads are not enabled on this server.' });
+    return true;
+  }
+  if (!isAllowedOrigin(req)) {
+    req.resume();
+    sendJson(res, 403, { error: 'Origin not allowed.' });
+    return true;
+  }
+
+  try {
+    const hub = getHubFn();
+    if (path === '/api/videos') {
+      const info = await media.add(req, parseUploadMeta(req, url), await hub.onAirVideoId());
+      await hub.catalogChanged();
+      sendJson(res, 201, info);
+    } else if (poster) {
+      const info = await media.setPoster(poster[1], req);
+      await hub.catalogChanged();
+      sendJson(res, 200, info);
+    } else if (one) {
+      const id = one[1];
+      if (!media.get(id)) throw new UploadError(404, 'No such upload.');
+      if ((await hub.onAirVideoId()) === id) {
+        throw new UploadError(409, 'This video is on air. Load another video before removing it.');
+      }
+      await media.remove(id);
+      await hub.catalogChanged();
+      sendJson(res, 200, { ok: true });
+    }
+  } catch (err) {
+    if (!req.complete) {
+      // Rejected before the body was read: drain it so the browser receives
+      // this response instead of a connection reset, then close.
+      res.setHeader('connection', 'close');
+      req.resume();
+    }
+    if (err instanceof UploadError) {
+      sendJson(res, err.status, { error: err.message });
+    } else {
+      console.error('[api] upload failed', err);
+      sendJson(res, 500, { error: 'Upload failed.' });
+    }
+  }
+  return true;
+}
+
+const CORS_PREFLIGHT = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, HEAD, POST, DELETE, OPTIONS',
+  'access-control-allow-headers': 'content-type',
+  'access-control-max-age': '600',
+};
+
+function parseUploadMeta(req: IncomingMessage, url: URL) {
+  const mimeType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  const durationMs = Number(url.searchParams.get('durationMs'));
+  if (!Number.isFinite(durationMs) || durationMs < UPLOAD_LIMITS.MIN_DURATION_MS || durationMs > UPLOAD_LIMITS.MAX_DURATION_MS) {
+    throw new UploadError(400, 'Missing or invalid video duration.');
+  }
+  const title =
+    (url.searchParams.get('title') ?? '')
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim()
+      .slice(0, UPLOAD_LIMITS.MAX_TITLE_LENGTH) || 'Untitled video';
+  return { title, durationMs, mimeType };
 }
 
 export async function respondSnapshot(

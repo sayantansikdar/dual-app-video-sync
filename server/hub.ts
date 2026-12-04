@@ -6,6 +6,7 @@ import {
   expectedPosition,
   initialState,
   isNewerState,
+  stateVideo,
   type Command,
   type PlaybackState,
 } from '../shared/playback.js';
@@ -19,6 +20,8 @@ import {
   type Role,
   type ServerMessage,
 } from '../shared/protocol.js';
+import { BUILTIN_VIDEOS, getBuiltinVideo, type VideoInfo } from '../shared/videos.js';
+import type { MediaLibrary } from './media.js';
 import type { BusEvent, Store } from './store.js';
 
 const HEARTBEAT_MS = 10_000;
@@ -56,11 +59,13 @@ export class Hub {
   constructor(
     readonly store: Store,
     private readonly now: () => number = Date.now,
+    readonly media: MediaLibrary | null = null,
   ) {
     this.ready = this.init();
   }
 
   private async init() {
+    await this.media?.ready;
     this.unsubscribe = this.store.subscribe((e) => this.onBus(e));
     await this.refreshState();
     this.timers.push(
@@ -72,10 +77,34 @@ export class Hub {
     for (const t of this.timers) t.unref();
   }
 
+  /** Built-in clips first, then uploads (newest first). */
+  catalog(): VideoInfo[] {
+    return [...BUILTIN_VIDEOS, ...(this.media?.list() ?? [])];
+  }
+
+  private lookupVideo = (id: string): VideoInfo | undefined => getBuiltinVideo(id) ?? this.media?.get(id);
+
+  /** ID of the video currently on air (never evicted or deleted). */
+  async onAirVideoId(): Promise<string> {
+    return (await this.loadState()).videoId;
+  }
+
+  /** Tells every instance's controllers that uploads changed. */
+  async catalogChanged() {
+    await this.store.publish({ kind: 'catalog' });
+  }
+
   /** Loads the stored state, creating it on first use. */
   private async loadState(): Promise<PlaybackState> {
     const stored = await this.store.getState();
-    if (stored) return stored;
+    if (stored) {
+      // States stored before `video` was embedded carry only an ID.
+      if (!stored.video) {
+        const video = stateVideo(stored);
+        if (video) return { ...stored, video };
+      }
+      return stored;
+    }
     const fresh = initialState(this.now());
     if (await this.store.createState(fresh)) return fresh;
     return (await this.store.getState()) ?? fresh; // another instance won the race
@@ -222,6 +251,7 @@ export class Hub {
       serverTime: this.now(),
       state: this.state ?? state,
       displays: conn.role === 'controller' ? await this.listDisplays() : [],
+      videos: conn.role === 'controller' ? this.catalog() : [],
       storeMode: this.store.mode,
     });
   }
@@ -232,7 +262,7 @@ export class Hub {
       const current = await this.loadState();
       let next: PlaybackState;
       try {
-        next = applyCommand(current, command, this.now(), conn.clientId);
+        next = applyCommand(current, command, this.now(), conn.clientId, this.lookupVideo);
       } catch (err) {
         if (err instanceof CommandError) return this.send(conn, { type: 'ack', commandId, ok: false, error: err.message });
         throw err;
@@ -320,6 +350,8 @@ export class Hub {
           }
         }
         return;
+      case 'catalog':
+        return this.broadcast({ type: 'catalog', videos: this.catalog() }, 'controller');
       case 'resync':
       case 'identify':
         for (const c of this.conns.values()) {

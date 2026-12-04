@@ -1,4 +1,4 @@
-import { DEFAULT_VIDEO_ID, getVideo } from './videos.js';
+import { DEFAULT_VIDEO, getBuiltinVideo, type VideoInfo } from './videos.js';
 
 /**
  * The authoritative playback state.
@@ -17,6 +17,13 @@ import { DEFAULT_VIDEO_ID, getVideo } from './videos.js';
  */
 export interface PlaybackState {
   videoId: string;
+  /**
+   * The selected video, embedded so the state is self-contained: clients
+   * compute the expected position (which needs the duration) and load the
+   * source without consulting a catalog, and uploaded videos work like
+   * built-in ones.
+   */
+  video: VideoInfo;
   status: 'playing' | 'paused';
   positionMs: number;
   anchorServerTime: number;
@@ -55,7 +62,8 @@ export const PLAY_LEAD_MS = 350;
 export function initialState(now: number, epoch: string = crypto.randomUUID()): PlaybackState {
   return {
     epoch,
-    videoId: DEFAULT_VIDEO_ID,
+    videoId: DEFAULT_VIDEO.id,
+    video: DEFAULT_VIDEO,
     status: 'paused',
     positionMs: 0,
     anchorServerTime: now,
@@ -67,9 +75,20 @@ export function initialState(now: number, epoch: string = crypto.randomUUID()): 
   };
 }
 
-export function durationOf(state: Pick<PlaybackState, 'videoId'>): number {
-  return getVideo(state.videoId)?.durationMs ?? Number.POSITIVE_INFINITY;
+/**
+ * The state's video. States written before `video` existed only carry an ID,
+ * so fall back to the built-in catalog rather than break mid-upgrade.
+ */
+export function stateVideo(state: Pick<PlaybackState, 'videoId'> & { video?: VideoInfo }): VideoInfo | undefined {
+  return state.video ?? getBuiltinVideo(state.videoId);
 }
+
+export function durationOf(state: Pick<PlaybackState, 'videoId'> & { video?: VideoInfo }): number {
+  return stateVideo(state)?.durationMs ?? Number.POSITIVE_INFINITY;
+}
+
+/** Resolves a video ID for the `load` command (built-ins plus, on the server, uploads). */
+export type VideoLookup = (id: string) => VideoInfo | undefined;
 
 export function clampPosition(ms: number, durationMs: number): number {
   if (!Number.isFinite(ms)) return 0;
@@ -110,6 +129,7 @@ export function applyCommand(
   command: Command,
   now: number,
   by: string | null = null,
+  lookup: VideoLookup = getBuiltinVideo,
 ): PlaybackState {
   const base = { ...state, version: state.version + 1, updatedAt: now, lastAction: command.action, updatedBy: by };
   const current = expectedPosition(state, now);
@@ -117,11 +137,11 @@ export function applyCommand(
 
   switch (command.action) {
     case 'load': {
-      const video = command.videoId ? getVideo(command.videoId) : undefined;
+      const video = typeof command.videoId === 'string' ? lookup(command.videoId) : undefined;
       if (!video) throw new CommandError(`Unknown video "${command.videoId}"`);
       // A new selection is cued, paused on its first frame, so Displays can
       // load and buffer before anyone presses Play.
-      return { ...base, videoId: video.id, status: 'paused', positionMs: 0, anchorServerTime: now };
+      return { ...base, videoId: video.id, video, status: 'paused', positionMs: 0, anchorServerTime: now };
     }
     case 'play': {
       if (state.status === 'playing' && !isEnded(state, now)) return state; // idempotent: no version bump

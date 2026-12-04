@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isNewerState, type Command, type PlaybackState } from '../../shared/playback.js';
 import type { ClientMessage, DisplayStatus, Role, ServerMessage, StoreMode } from '../../shared/protocol.js';
+import { BUILTIN_VIDEOS, type VideoInfo } from '../../shared/videos.js';
 import { mergeDisplay } from './mergeDisplay.js';
 import { RealtimeClient, type ConnectionState } from './realtime.js';
 
@@ -25,6 +26,7 @@ export function useSession({ role, clientId, onState, onDisplay, onServerSignal 
   const [state, setState] = useState<PlaybackState | null>(null);
   const [displays, setDisplays] = useState<ReadonlyMap<string, DisplayStatus>>(new Map());
   const [storeMode, setStoreMode] = useState<StoreMode | null>(null);
+  const [videos, setVideos] = useState<readonly VideoInfo[]>(BUILTIN_VIDEOS);
   const [clock, setClock] = useState({ offsetMs: 0, rttMs: null as number | null, synced: false });
 
   const stateRef = useRef<PlaybackState | null>(null);
@@ -46,8 +48,14 @@ export function useSession({ role, clientId, onState, onDisplay, onServerSignal 
             case 'welcome':
               setStoreMode(msg.storeMode);
               applyState(msg.state);
-              if (role === 'controller') setDisplays(new Map(msg.displays.map((d) => [d.clientId, d])));
+              if (role === 'controller') {
+                setDisplays(new Map(msg.displays.map((d) => [d.clientId, d])));
+                // Older servers did not send a catalog; keep the built-ins then.
+                if (Array.isArray(msg.videos) && msg.videos.length) setVideos(msg.videos);
+              }
               return;
+            case 'catalog':
+              return setVideos(msg.videos);
             case 'state':
               return applyState(msg.state);
             case 'display':
@@ -128,5 +136,5 @@ export function useSession({ role, clientId, onState, onDisplay, onServerSignal 
   const send = useCallback((msg: ClientMessage) => client.send(msg), [client]);
   const serverNow = useCallback(() => client.serverNow(), [client]);
 
-  return { client, connection, state, stateRef, displays, storeMode, clock, sendCommand, send, serverNow };
+  return { client, connection, state, stateRef, displays, videos, storeMode, clock, sendCommand, send, serverNow };
 }

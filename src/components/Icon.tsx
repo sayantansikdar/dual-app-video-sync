@@ -15,6 +15,9 @@ const PATHS: Record<string, string> = {
   expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   info: 'M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
   display: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  upload: 'M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
+  close: 'M6 6l12 12M18 6L6 18',
+  film: 'M4 4h16v16H4zM8 4v16M16 4v16M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4',
 };
 
 export function Icon({ name, size = 16, filled = false }: { name: keyof typeof PATHS | string; size?: number; filled?: boolean }) {

@@ -1,4 +1,5 @@
 import type { Command, PlaybackState } from './playback.js';
+import type { VideoInfo } from './videos.js';
 
 export type Role = 'controller' | 'display';
 
@@ -59,8 +60,11 @@ export type ServerMessage =
       serverTime: number;
       state: PlaybackState;
       displays: DisplayStatus[];
+      /** Built-in clips plus uploads (controllers only; empty for displays). */
+      videos: VideoInfo[];
       storeMode: StoreMode;
     }
+  | { type: 'catalog'; videos: VideoInfo[] }
   | { type: 'pong'; t0: number; serverTime: number }
   | { type: 'state'; state: PlaybackState }
   | { type: 'ack'; commandId: string; ok: true; version: number }

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { durationOf, isPendingStart, type PlaybackState } from '../../shared/playback.js';
-import { getVideo } from '../../shared/videos.js';
+import { durationOf, isPendingStart, stateVideo, type PlaybackState } from '../../shared/playback.js';
 import { Icon } from '../components/Icon.js';
 import { Sparkline } from '../components/Sparkline.js';
 import { driftSeverity, signedMs, timecode } from '../lib/format.js';
@@ -133,7 +132,7 @@ export function Display({ clientId }: { clientId: string }) {
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   };
 
-  const video = state ? getVideo(state.videoId) : undefined;
+  const video = state ? stateVideo(state) : undefined;
   const now = client.serverNow();
   const sev = driftSeverity(diag?.driftMs);
   const pending = state && isPendingStart(state, now);

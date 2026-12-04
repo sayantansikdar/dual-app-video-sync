@@ -5,13 +5,14 @@ import {
   isEnded,
   isPendingStart,
   PLAY_LEAD_MS,
+  stateVideo,
   type Command,
   type PlaybackState,
 } from '../../shared/playback.js';
 import type { DisplayStatus } from '../../shared/protocol.js';
 import { SYNC } from '../../shared/sync.js';
-import { getVideo, VIDEOS } from '../../shared/videos.js';
 import { Icon } from '../components/Icon.js';
+import { MediaPool } from '../components/MediaPool.js';
 import { Sparkline } from '../components/Sparkline.js';
 import {
   ago,
@@ -208,42 +209,19 @@ export function Controller() {
       </header>
 
       <div className="workspace">
-        <section className="panel media-pool" aria-label="Media pool">
-          <div className="panel-head">
-            <h2>Media Pool</h2>
-            <span className="muted">{VIDEOS.length} clips</span>
-          </div>
-          <ul className="clips">
-            {VIDEOS.map((v) => {
-              const active = state?.videoId === v.id;
-              return (
-                <li key={v.id}>
-                  <button
-                    className={`clip ${active ? 'clip-active' : ''}`}
-                    disabled={!live || busy != null}
-                    onClick={() => !active && run({ action: 'load', videoId: v.id }, `Load "${v.title}"`)}
-                    aria-pressed={active}
-                  >
-                    <span className="clip-thumb">
-                      <img src={appPath(v.poster)} alt="" loading="lazy" />
-                      <span className="clip-dur">{shortTime(v.durationMs)}</span>
-                      {active && <span className="clip-onair">ON AIR</span>}
-                    </span>
-                    <span className="clip-meta">
-                      <span className="clip-title">{v.title}</span>
-                      <span className="clip-desc">{v.description}</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+        <MediaPool
+          videos={session.videos}
+          onAirId={state?.videoId ?? null}
+          canLoad={live && busy == null}
+          onLoad={(v) => run({ action: 'load', videoId: v.id }, `Load "${v.title}"`)}
+          onLog={addLog}
+          onError={(text) => setFlash({ text, level: 'error' })}
+        />
 
         <section className="panel viewer" aria-label="Program monitor">
           <div className="panel-head">
             <h2>Program</h2>
-            <span className="muted">{state ? getVideo(state.videoId)?.title : '—'}</span>
+            <span className="muted">{state ? stateVideo(state)?.title : '—'}</span>
             <StatusBadge state={state} now={now} />
           </div>
           <PreviewMonitor state={state} serverNow={session.serverNow} />
@@ -549,7 +527,7 @@ function DisplayCard({
 function SessionPanel({ state, now }: { state: PlaybackState | null; now: number }) {
   if (!state) return <div className="inspector-body muted">Waiting for state…</div>;
   const rows: [string, string][] = [
-    ['Video', `${getVideo(state.videoId)?.title ?? state.videoId} (${state.videoId})`],
+    ['Video', `${stateVideo(state)?.title ?? state.videoId} (${state.videoId})`],
     ['Status', state.status],
     ['Anchor position', `${timecode(state.positionMs)} (${Math.round(state.positionMs)} ms)`],
     ['Anchor server time', new Date(state.anchorServerTime).toISOString().slice(11, 23)],
@@ -628,7 +606,10 @@ function Timeline({
 
   const ticks = useMemo(() => {
     if (!duration) return [];
-    const step = duration > 120_000 ? 30_000 : duration > 50_000 ? 10_000 : 5_000;
+    // Pick the smallest "nice" step that keeps the ruler to about 8 labels,
+    // so a 40 s test clip and a 2 h upload both read well.
+    const nice = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].map((sec) => sec * 1000);
+    const step = nice.find((n) => duration / n <= 8) ?? 7200_000;
     const out: number[] = [];
     // Skip a label that would sit on the right edge and be clipped.
     for (let t = 0; t <= duration - step / 2; t += step) out.push(t);
@@ -680,7 +661,7 @@ function Timeline({
         </div>
         <div className="lane">
           <div className="clip-bar" style={{ width: '100%' }}>
-            <span>{state ? getVideo(state.videoId)?.title : ''}</span>
+            <span>{state ? stateVideo(state)?.title : ''}</span>
           </div>
           <span className="lane-progress" style={{ width: pct(expected) }} />
           <span className="lane-playhead" style={{ left: pct(expected) }} />

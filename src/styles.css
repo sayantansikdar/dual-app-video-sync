@@ -1188,6 +1188,11 @@ code {
   color: var(--warn);
 }
 
+.hud-events .ev-cue,
+.hud-events .ev-load {
+  color: #6f6f7a;
+}
+
 .hud-events .ev-rate {
   color: var(--info);
 }
@@ -1509,4 +1514,133 @@ code {
   height: 16px;
   border-width: 2px;
   flex: none;
+}
+
+/* ---------------------------------------------------------------- uploads */
+
+.media-pool {
+  position: relative;
+}
+
+.btn-sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.upload-btn {
+  margin-left: auto;
+}
+
+.clip-item {
+  position: relative;
+}
+
+.clip-remove {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: rgba(15, 15, 18, 0.8);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  z-index: 1;
+}
+
+.clip-kind {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(94, 168, 255, 0.9);
+  color: #04111f;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 16px;
+}
+
+.thumb-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #55555f;
+  background: repeating-linear-gradient(135deg, #15151a 0 10px, #1a1a20 10px 20px);
+}
+
+.clip-uploading {
+  cursor: default;
+  border-style: dashed;
+  border-color: var(--accent);
+  position: relative;
+}
+
+.upload-thumb {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.clip-cancel {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+
+.progress {
+  display: block;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+
+.progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+
+.drop-hint {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.drop-hint svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.drop-hint strong {
+  color: var(--text);
+}
+
+.media-pool.is-dragging {
+  border-color: var(--accent);
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: rgba(240, 140, 58, 0.16);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  color: var(--text-strong);
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 5;
 }
