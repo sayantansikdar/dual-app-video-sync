@@ -114,27 +114,47 @@ describe('rate limiter', () => {
     expect(rl.take('other-ip').ok).toBe(true); // independent keys
   });
 
-  it('backs off exponentially while a client keeps hammering, instead of a hard lockout', () => {
+  it('doubles the block for each new violation, from 1 s', () => {
     let now = 0;
-    const rl = new RateLimiter(parseLimit('2/2')!, () => now);
-    rl.take('ip');
-    rl.take('ip');
-    const waits: number[] = [];
-    for (let i = 0; i < 5; i++) waits.push(rl.take('ip').retryAfterMs);
-    expect(waits).toEqual([1000, 2000, 4000, 8000, 16000]);
-    // Backing off for the full penalty lets the client in again.
-    now += 16_000;
-    expect(rl.take('ip').ok).toBe(true);
+    const rl = new RateLimiter(parseLimit('1/1')!, () => now);
+    const blocks: number[] = [];
+    for (let episode = 0; episode < 5; episode++) {
+      expect(rl.take('ip').ok).toBe(true); // the refilled token
+      const denied = rl.take('ip'); // runs dry again: a new violation
+      blocks.push(denied.retryAfterMs);
+      now += denied.retryAfterMs; // wait out the block
+    }
+    expect(blocks).toEqual([1000, 2000, 4000, 8000, 16000]);
   });
 
-  it('caps the penalty and forgets idle clients', () => {
+  it('never extends a block because the client keeps retrying (no hard lockout)', () => {
     let now = 0;
     const rl = new RateLimiter(parseLimit('1/1')!, () => now);
     rl.take('ip');
+    expect(rl.take('ip').retryAfterMs).toBe(1000);
+    // A browser retrying every 100 ms during the block: refused, block unchanged.
+    for (let t = 100; t < 1000; t += 100) {
+      now = t;
+      expect(rl.take('ip')).toEqual({ ok: false, retryAfterMs: 1000 - t });
+    }
+    now = 1000;
+    expect(rl.take('ip').ok).toBe(true);
+  });
+
+  it('caps the penalty, resets it after a quiet period, and forgets idle clients', () => {
+    let now = 0;
+    const rl = new RateLimiter(parseLimit('1/1')!, () => now);
     let last = 0;
-    for (let i = 0; i < 30; i++) last = rl.take('ip').retryAfterMs;
+    for (let i = 0; i < 20; i++) {
+      rl.take('ip');
+      last = rl.take('ip').retryAfterMs;
+      now += last;
+    }
     expect(last).toBe(5 * 60_000);
-    now += 10 * 60_000;
+    now += 11 * 60_000; // quiet for longer than the reset period
+    rl.take('ip');
+    expect(rl.take('ip').retryAfterMs).toBe(1000);
+    now += 60 * 60_000;
     rl.sweep();
     expect(rl.size).toBe(0);
   });

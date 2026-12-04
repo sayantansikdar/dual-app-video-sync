@@ -22,7 +22,7 @@ npm run dev          # Vite on :5173, realtime server on :8787 (in-memory store)
 Open http://localhost:5173, click **Open controller**, then **Open display** two or more times (or open `http://localhost:5173/display` anywhere). Put two Displays side by side: the clips carry a burned-in timecode, a sweeping bar and a beep every second, so sync can be judged by eye and ear, not just by the numbers.
 
 ```bash
-npm test             # 75 unit + integration tests (vitest)
+npm test             # 76 unit + integration tests (vitest)
 npm run typecheck
 npm run build && npm start   # production build + realtime server in one Node process on :3000
 REDIS_URL=redis://... npm start   # same, with state in Redis (for several instances)
@@ -195,7 +195,7 @@ There are no accounts, so there are no passwords, sessions or cookies to protect
   | `RATE_WS_MESSAGE` | 60 / 10 s | per socket; a socket that keeps flooding is closed (1008) |
   | `RATE_WS_COMMAND` | 40 / 10 s | per controller; refused commands get an explanatory ack |
 
-  HTTP limits answer `429` with `Retry-After`, and clients that keep hammering while limited get an exponentially growing penalty (1 s, 2 s, 4 s … capped at 5 min) instead of a hard lockout. The client IP comes from the socket unless `CLIENT_IP_HEADER` names a header a trusted edge overwrites (on Render: `cf-connecting-ip`), so it cannot be spoofed with `X-Forwarded-For`.
+  HTTP limits answer `429` with `Retry-After`. Repeat offenders get an exponentially growing block (1 s, 2 s, 4 s … capped at 5 min, reset after 10 quiet minutes) instead of a hard lockout: the block grows only with each *new* violation, and retries during a block never extend it. That matters for WebSockets, where a browser cannot see the 429 and simply retries on its own backoff; if retries extended the block, a whole office behind one IP could be locked out for good. The client IP comes from the socket unless `CLIENT_IP_HEADER` names a header a trusted edge overwrites (on Render: `cf-connecting-ip`), so it cannot be spoofed with `X-Forwarded-For`.
 - **Uploads**: type allowlist, 200 MB cap enforced while streaming, container signature check (content, not extension), random server-generated file names (the user's file name is never used on disk), storage outside any web root, strict file-name pattern on the serving route (no path traversal), and every media response carries `nosniff` and a sandboxing CSP so even a crafted file opened directly cannot run script.
 - **Headers**: API and media responses send `X-Content-Type-Options`, `Strict-Transport-Security`, `Referrer-Policy`, `X-Frame-Options` and `Content-Security-Policy: default-src 'none'; sandbox`. The frontend ships a CSP `<meta>` (GitHub Pages cannot send headers) allowing only itself and the realtime server; both hosts force HTTPS.
 - **Errors**: clients only ever see short generic messages; full errors go to the server log. Media streams that fail mid-response abort that response instead of crashing the process.

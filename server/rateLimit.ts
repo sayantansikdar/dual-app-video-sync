@@ -8,10 +8,13 @@ import type { IncomingMessage } from 'node:http';
  * "N/S", e.g. RATE_UPLOAD=8/600); the defaults below are tuned so normal use
  * never comes close, while scripted abuse is cut off quickly.
  *
- * Repeat offenders are slowed down progressively rather than locked out: each
- * request made while limited doubles a penalty delay (capped), which resets
- * once the client backs off. A real user who briefly bursts recovers within
- * seconds; a script hammering the endpoint stays throttled.
+ * Repeat offenders are slowed down progressively rather than locked out. Each
+ * *new* violation (running dry again after a block has expired) doubles the
+ * block, from 1 s up to a 5 min cap; attempts made during a block are refused
+ * but never extend it. That distinction matters: browsers cannot see a
+ * WebSocket handshake's 429, so a real client keeps retrying on its own
+ * backoff, and if those retries extended the block it would become a
+ * permanent lockout. The penalty resets after 10 quiet minutes.
  */
 export interface Limit {
   capacity: number;
@@ -59,9 +62,10 @@ export function limitFromEnv(name: LimitName, env: NodeJS.ProcessEnv = process.e
 interface Bucket {
   tokens: number;
   updatedAt: number;
-  /** Penalty while limited; doubles on each limited request, resets after recovery. */
+  /** Length of the last block; doubles per violation, resets after a quiet period. */
   penaltyMs: number;
   blockedUntil: number;
+  lastViolationAt: number;
 }
 
 export interface Decision {
@@ -72,6 +76,7 @@ export interface Decision {
 
 const MAX_PENALTY_MS = 5 * 60_000;
 const BASE_PENALTY_MS = 1000;
+const PENALTY_RESET_MS = 10 * 60_000;
 
 export class RateLimiter {
   private buckets = new Map<string, Bucket>();
@@ -86,32 +91,30 @@ export class RateLimiter {
     const now = this.now();
     let b = this.buckets.get(key);
     if (!b) {
-      b = { tokens: this.limit.capacity, updatedAt: now, penaltyMs: 0, blockedUntil: 0 };
+      b = { tokens: this.limit.capacity, updatedAt: now, penaltyMs: 0, blockedUntil: 0, lastViolationAt: 0 };
       this.buckets.set(key, b);
     }
     b.tokens = Math.min(this.limit.capacity, b.tokens + (now - b.updatedAt) * this.limit.refillPerMs);
     b.updatedAt = now;
 
-    if (now < b.blockedUntil) {
-      if (this.backoff) {
-        // Still hammering while blocked: double the penalty.
-        b.penaltyMs = Math.min(MAX_PENALTY_MS, Math.max(BASE_PENALTY_MS, b.penaltyMs * 2));
-        b.blockedUntil = now + b.penaltyMs;
-      }
-      return { ok: false, retryAfterMs: b.blockedUntil - now };
-    }
-    if (b.tokens >= cost) {
-      b.tokens -= cost;
-      if (b.tokens >= this.limit.capacity / 2) b.penaltyMs = 0; // well-behaved again
+    // Refused during a block, but the block is not extended (see above).
+    if (now < b.blockedUntil) return { ok: false, retryAfterMs: b.blockedUntil - now };
+
+    if (b.penaltyMs && now - b.lastViolationAt > PENALTY_RESET_MS) b.penaltyMs = 0;
+    // Tolerance: refilling in many small steps accumulates float error, and a
+    // client that waited exactly Retry-After must get in.
+    if (b.tokens + 1e-9 >= cost) {
+      b.tokens = Math.max(0, b.tokens - cost);
       return { ok: true, retryAfterMs: 0 };
     }
+
     const untilToken = Math.ceil((cost - b.tokens) / this.limit.refillPerMs);
-    if (this.backoff) {
-      b.penaltyMs = Math.min(MAX_PENALTY_MS, Math.max(BASE_PENALTY_MS, b.penaltyMs * 2));
-      b.blockedUntil = now + Math.max(untilToken, b.penaltyMs);
-      return { ok: false, retryAfterMs: b.blockedUntil - now };
-    }
-    return { ok: false, retryAfterMs: untilToken };
+    if (!this.backoff) return { ok: false, retryAfterMs: untilToken };
+    // A new violation: block for the doubled penalty (or until a token exists).
+    b.penaltyMs = b.penaltyMs ? Math.min(MAX_PENALTY_MS, b.penaltyMs * 2) : BASE_PENALTY_MS;
+    b.lastViolationAt = now;
+    b.blockedUntil = now + Math.max(untilToken, b.penaltyMs);
+    return { ok: false, retryAfterMs: b.blockedUntil - now };
   }
 
   /** Drops idle, fully refilled buckets so memory stays bounded. */
