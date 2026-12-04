@@ -22,7 +22,7 @@ npm run dev          # Vite on :5173, realtime server on :8787 (in-memory store)
 Open http://localhost:5173, click **Open controller**, then **Open display** two or more times (or open `http://localhost:5173/display` anywhere). Put two Displays side by side: the clips carry a burned-in timecode, a sweeping bar and a beep every second, so sync can be judged by eye and ear, not just by the numbers.
 
 ```bash
-npm test             # 76 unit + integration tests (vitest)
+npm test             # 77 unit + integration tests (vitest)
 npm run typecheck
 npm run build && npm start   # production build + realtime server in one Node process on :3000
 REDIS_URL=redis://... npm start   # same, with state in Redis (for several instances)
@@ -201,6 +201,199 @@ There are no accounts, so there are no passwords, sessions or cookies to protect
 - **Errors**: clients only ever see short generic messages; full errors go to the server log. Media streams that fail mid-response abort that response instead of crashing the process.
 - **Data minimisation**: the server keeps a browser family ("Chrome"), not the user agent, and internal connection IDs are stripped from the public `/api/state`.
 - **Secrets and dependencies**: no secrets in the tree, the git history or the built bundle (the only build-time value is the public WebSocket URL); `npm audit` reports 0 vulnerabilities.
+
+## Testing
+
+Everything below was run against this code; numbers are measured, not targets.
+
+### Summary
+
+| Check | Result |
+|---|---|
+| Automated tests (`npm test`, vitest) | ✅ **77 / 77 passed** across 5 files |
+| Type check (`npm run typecheck`, strict TypeScript) | ✅ no errors |
+| Production build (`npm run build`) | ✅ |
+| Dependency audit (`npm audit`, all and production-only) | ✅ 0 vulnerabilities |
+| Secret scan (working tree, full git history, built bundle) | ✅ 0 findings |
+| Browser end-to-end runs (Chrome via Playwright, local and live) | ✅ all scenarios below passed |
+| CI | the GitHub Pages workflow runs the full test suite on every push and deploys only if it passes |
+
+### Automated tests
+
+| File | What it covers | Passed |
+|---|---|---|
+| `tests/playback.test.ts` | Authoritative timeline: expected-position formula, every command transition, ordering of states. | 15 / 15 |
+| `tests/sync.test.ts` | Drift-correction policy, learned latencies, clock sync, merging display updates from different instances. | 17 / 17 |
+| `tests/hub.test.ts` | Real WebSockets against **two server instances sharing one store**, controller on one and displays on the other. | 14 / 14 |
+| `tests/media.test.ts` | Upload pipeline over real HTTP: storage, range serving, catalog fan-out, playback of uploads, every rejection path. | 11 / 11 |
+| `tests/security.test.ts` | Strict schemas, rate limiter and backoff, client-IP handling, headers, generic errors, limits over the wire. | 20 / 20 |
+| **Total** | | **77 / 77** |
+
+<details>
+<summary>Every test case (77)</summary>
+
+**`tests/playback.test.ts`**
+
+- *expectedPosition*
+  - ✅ stays fixed while paused
+  - ✅ advances in real time while playing
+  - ✅ holds at the anchor position before a scheduled start
+  - ✅ clamps at the end of the clip and reports ended
+- *applyCommand*
+  - ✅ play schedules the start PLAY_LEAD_MS ahead and bumps the version
+  - ✅ play while already playing is a no-op (same object, no version bump)
+  - ✅ play on an ended clip restarts it from 0
+  - ✅ pause captures the expected position at the moment of the command
+  - ✅ pause during the start lead keeps the cued position
+  - ✅ seek clamps to the clip and keeps play/pause status
+  - ✅ restart plays from the beginning
+  - ✅ load cues the new clip paused at 0
+  - ✅ rejects unknown videos and malformed seeks
+- *isNewerState*
+  - ✅ orders by version within an epoch
+  - ✅ accepts a newer epoch even with a lower version (store was reset)
+
+**`tests/sync.test.ts`**
+
+- *decide (drift correction policy)*
+  - ✅ ignores drift inside the deadband
+  - ✅ slows down when ahead and speeds up when behind
+  - ✅ caps the rate change
+  - ✅ uses hysteresis: keeps correcting down to the exit threshold
+  - ✅ hard-seeks past the threshold, aiming ahead by the seek latency
+  - ✅ respects the seek cooldown
+  - ✅ never seeks past the end of the clip
+  - ✅ when paused, snaps to the exact frame without cooldown or latency
+- *updateSeekLatency*
+  - ✅ moves toward the observed lag and stays bounded
+- *updateStartLatency*
+  - ✅ learns from late and early starts within bounds
+- *median*
+  - ✅ rejects a single outlier
+- *ClockSync*
+  - ✅ computes offset from the minimum-RTT sample
+  - ✅ discards impossible samples
+  - ✅ startFresh keeps the old estimate until a new sample arrives
+- *mergeDisplay*
+  - ✅ takes newer reports and ignores older ones from the same connection
+  - ✅ a disconnect is final for that connection
+  - ✅ a newer connection replaces an older one, never the reverse
+
+**`tests/hub.test.ts`**
+
+- *hub across two instances*
+  - ✅ answers clock pings immediately with server time
+  - ✅ fans a command from a controller on A out to a display on B
+  - ✅ computes drift for a display report against the authoritative timeline
+  - ✅ serialises concurrent commands from controllers on both instances (CAS)
+  - ✅ rejects bad commands with an error ack and does not change state
+  - ✅ ignores commands from displays and messages before hello
+  - ✅ rejects invalid client IDs
+  - ✅ marks a display offline on disconnect
+  - ✅ newest connection wins for a duplicated client ID, and the old close does not mark it offline
+  - ✅ routes resync and identify to the right display on another instance
+  - ✅ forget removes an offline display for every controller
+  - ✅ a late-joining controller gets the current state and display list in its welcome
+- *origin allowlist*
+  - ✅ accepts listed origins and refuses others when ALLOWED_ORIGINS is set
+  - ✅ allows any origin when no allowlist is configured
+
+**`tests/media.test.ts`**
+
+- *container signature check*
+  - ✅ recognises MP4/MOV, WebM and Ogg and refuses mismatches
+- *uploads*
+  - ✅ stores an upload, lists it and pushes the new catalog to controllers
+  - ✅ serves uploads with range requests so displays can seek
+  - ✅ can be put on air; the state carries its duration for the timeline
+  - ✅ refuses to delete the video on air, deletes it otherwise
+  - ✅ rejects unsupported types, fake content, bad durations and empty bodies
+  - ✅ accepts a JPEG poster and refuses anything else
+  - ✅ answers CORS preflight and enforces the origin allowlist on uploads
+  - ✅ rebuilds the catalog from disk after a restart
+- *upload limits*
+  - ✅ refuses files over the size limit
+  - ✅ evicts the oldest upload that is not on air
+
+**`tests/security.test.ts`**
+
+- *strict message schemas*
+  - ✅ accepts well-formed messages and returns clean copies
+  - ✅ rejects unknown keys anywhere
+  - ✅ rejects wrong types, formats, lengths and ranges
+  - ✅ validates upload titles strictly and derives safe ones from file names
+- *rate limiter*
+  - ✅ parses "N/seconds" limits and falls back on invalid config
+  - ✅ allows the burst, then refuses with a retry hint, then refills
+  - ✅ doubles the block for each new violation, from 1 s
+  - ✅ never extends a block because the client keeps retrying (no hard lockout)
+  - ✅ caps the penalty, resets it after a quiet period, and forgets idle clients
+- *client IP*
+  - ✅ uses the socket address unless a trusted header is configured
+- *HTTP hardening*
+  - ✅ sends security headers on JSON, errors and media
+  - ✅ answers HEAD on read endpoints like GET, without a body
+  - ✅ never leaks internals in errors
+  - ✅ keeps internal connection IDs out of the public state
+- *rate limits over the wire*
+  - ✅ limits uploads per IP with 429 and Retry-After
+  - ✅ limits public reads more loosely and independently
+  - ✅ limits new WebSocket connections per IP
+  - ✅ drops message floods, tells the client, and closes a connection that keeps flooding
+  - ✅ limits playback commands per controller and says so in the ack
+  - ✅ rejects schema violations over the socket and leaves state untouched
+
+</details>
+
+### End-to-end tests in a real browser
+
+Run with Playwright driving Chrome: one Controller and two Displays as separate pages. Local runs use `npm run dev`; live runs use the deployed GitHub Pages frontend and Render server (round trip ≈ 150–200 ms).
+
+| Scenario | Result |
+|---|---|
+| Steady-state sync, two Displays (local) | ✅ drift within ±5–15 ms, Display-to-Display spread 1–3 ms |
+| Steady-state sync on the **live** deployment | ✅ drift −1 to −7 ms on both Displays despite ~170 ms RTT |
+| Start accuracy (play from paused) | ✅ within ±25 ms 0.9 s after Play (−50 ms before the learned pre-roll was added) |
+| Fault injection: one Display pushed **+3 s** ahead | ✅ one hard seek (landed +104 ms), then rate-corrected to +9 ms |
+| Fault injection: one Display pushed **−300 ms** behind | ✅ rate 1.08× correction, back in the ±40 ms deadband in ~6 s, no seek |
+| Pause | ✅ both Displays paused on the same frame (within 10 ms) |
+| Seek to 0:42.5 while paused, then Play | ✅ both at exactly 42.500 s, then playing in sync |
+| Restart, timeline scrub, switch clip | ✅ all Displays follow; clip switch loads the new source on both |
+| Play to the end of a clip | ✅ both Displays end together at the clip duration, status ENDED |
+| Server restart mid-playback | ✅ Displays kept playing while disconnected, reconnected in < 1 s, adopted the fresh session |
+| Same Display ID opened in a second tab | ✅ old tab shows "open somewhere else"; *Take over* works; closing a tab shows it offline |
+| Identify / Resync buttons | ✅ reach only the targeted Display |
+| Upload a real video (local) | ✅ thumbnail generated, plays on both Displays at −4 / −5 ms |
+| Upload a 15 MB video on the **live** site | ✅ uploaded in ~15 s with progress, played at 0 to −6 ms, seeking inside it works |
+| Upload a text file renamed to `.mp4` | ✅ refused in the browser before any upload |
+| Remove an upload | ✅ needs a second click to confirm; disabled while the clip is on air |
+| A commanded seek vs real drift | ✅ commanded seek logged as a *cue* (0 corrections); injected drift counted as a correction |
+| Production build under its Content-Security-Policy | ✅ full flow (play, upload, thumbnails, Worker timers) with **0 CSP violations** |
+| Phone width (390 px) | ✅ no horizontal overflow |
+| Skip link, seek error message, upload success message, copy-link failure | ✅ present and working |
+
+### Security verification on the live deployment
+
+| Check | Result |
+|---|---|
+| HTTP → HTTPS | ✅ both GitHub Pages and Render redirect with 301; Pages sends HSTS |
+| Spoofed `X-Forwarded-For` / `True-Client-IP` on 45 simultaneous connections | ✅ still treated as one client: 17 accepted, 28 refused with 429 |
+| Spoofed `CF-Connecting-IP` | ✅ rejected by Cloudflare's edge (403) before reaching the server |
+| Server reads the real client IP | ✅ `/api/health` reports `header:cf-connecting-ip` |
+| Security headers on live API, error and media responses | ✅ `nosniff`, HSTS, `no-referrer`, `DENY`, sandboxing CSP on all three |
+| Frontend Content-Security-Policy on GitHub Pages | ✅ served, allowing only the site itself and the Render server |
+
+### Bugs found by testing, and fixed
+
+- A background tab's throttled timers made the socket watchdog kill healthy connections; it now times out an *unanswered ping* instead of "no message".
+- A Display reaching the end a few ms early kept re-seeking to the end; it now waits for the timeline.
+- Paused Displays could rest on adjacent frames (40 ms tolerance); tightened to 10 ms so all show the same frame.
+- Starts were consistently ~50 ms late; fixed with a learned start-latency pre-roll.
+- Commanded seeks were counted and logged as drift corrections (e.g. "−17257 ms"); they are now cues.
+- A replaced thumbnail could be served stale from an immutable cache; poster URLs are now versioned.
+- A media file deleted mid-stream emitted an unhandled stream error that would crash the server; it now aborts only that response.
+- Retries during a rate-limit block extended the block, which would have locked a whole IP out indefinitely; blocks now grow only per new violation.
+- Accumulated floating-point error could refuse a client that waited exactly `Retry-After`; fixed with a tolerance.
 
 ## Trade-offs and limitations
 

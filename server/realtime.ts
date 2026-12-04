@@ -126,7 +126,8 @@ export async function handleApiRequest(
     return true;
   }
 
-  if (method === 'GET' && (path === '/api/state' || path === '/api/health' || path === '/api/videos')) {
+  // HEAD is answered like GET (Node drops the body), e.g. for uptime monitors.
+  if ((method === 'GET' || method === 'HEAD') && (path === '/api/state' || path === '/api/health' || path === '/api/videos')) {
     if (!allow(rl.read, req, res)) return true;
     if (path === '/api/videos') sendJson(res, 200, { videos: getHubFn().catalog() });
     else await respondSnapshot(res, path === '/api/health' ? 'health' : 'state', getHubFn, req);

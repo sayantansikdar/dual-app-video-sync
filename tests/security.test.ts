@@ -244,6 +244,13 @@ describe('HTTP hardening', () => {
     }
   });
 
+  it('answers HEAD on read endpoints like GET, without a body', async () => {
+    const res = await fetch(`${base}/api/health`, { method: 'HEAD' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(await res.text()).toBe('');
+  });
+
   it('never leaks internals in errors', async () => {
     store.getState = async () => {
       throw new Error('ECONNREFUSED 10.1.2.3:6379 at /srv/app/server/redisStore.ts:42');
