@@ -22,7 +22,7 @@ npm run dev          # Vite on :5173, realtime server on :8787 (in-memory store)
 Open http://localhost:5173, click **Open controller**, then **Open display** two or more times (or open `http://localhost:5173/display` anywhere). Put two Displays side by side: the clips carry a burned-in timecode, a sweeping bar and a beep every second, so sync can be judged by eye and ear, not just by the numbers.
 
 ```bash
-npm test             # 77 unit + integration tests (vitest)
+npm test             # 78 unit + integration tests (vitest)
 npm run typecheck
 npm run build && npm start   # production build + realtime server in one Node process on :3000
 REDIS_URL=redis://... npm start   # same, with state in Redis (for several instances)
@@ -210,7 +210,7 @@ Everything below was run against this code; numbers are measured, not targets.
 
 | Check | Result |
 |---|---|
-| Automated tests (`npm test`, vitest) | ✅ **77 / 77 passed** across 5 files |
+| Automated tests (`npm test`, vitest) | ✅ **78 / 78 passed** across 5 files |
 | Type check (`npm run typecheck`, strict TypeScript) | ✅ no errors |
 | Production build (`npm run build`) | ✅ |
 | Dependency audit (`npm audit`, all and production-only) | ✅ 0 vulnerabilities |
@@ -224,13 +224,13 @@ Everything below was run against this code; numbers are measured, not targets.
 |---|---|---|
 | `tests/playback.test.ts` | Authoritative timeline: expected-position formula, every command transition, ordering of states. | 15 / 15 |
 | `tests/sync.test.ts` | Drift-correction policy, learned latencies, clock sync, merging display updates from different instances. | 17 / 17 |
-| `tests/hub.test.ts` | Real WebSockets against **two server instances sharing one store**, controller on one and displays on the other. | 14 / 14 |
+| `tests/hub.test.ts` | Real WebSockets against **two server instances sharing one store**, controller on one and displays on the other. | 15 / 15 |
 | `tests/media.test.ts` | Upload pipeline over real HTTP: storage, range serving, catalog fan-out, playback of uploads, every rejection path. | 11 / 11 |
 | `tests/security.test.ts` | Strict schemas, rate limiter and backoff, client-IP handling, headers, generic errors, limits over the wire. | 20 / 20 |
-| **Total** | | **77 / 77** |
+| **Total** | | **78 / 78** |
 
 <details>
-<summary>Every test case (77)</summary>
+<summary>Every test case (78)</summary>
 
 **`tests/playback.test.ts`**
 
@@ -293,6 +293,7 @@ Everything below was run against this code; numbers are measured, not targets.
   - ✅ newest connection wins for a duplicated client ID, and the old close does not mark it offline
   - ✅ routes resync and identify to the right display on another instance
   - ✅ forget removes an offline display for every controller
+  - ✅ the snapshot carries each display's latest report, not the last persisted one
   - ✅ a late-joining controller gets the current state and display list in its welcome
 - *origin allowlist*
   - ✅ accepts listed origins and refuses others when ALLOWED_ORIGINS is set
@@ -394,6 +395,7 @@ Run with Playwright driving Chrome: one Controller and two Displays as separate 
 - A media file deleted mid-stream emitted an unhandled stream error that would crash the server; it now aborts only that response.
 - Retries during a rate-limit block extended the block, which would have locked a whole IP out indefinitely; blocks now grow only per new violation.
 - Accumulated floating-point error could refuse a client that waited exactly `Retry-After`; fixed with a tolerance.
+- A requirements audit found that a newly opened Controller (and `/api/state`) saw a just-connected Display's status from the throttled store copy, i.e. without its latest report; the server now overlays the live per-connection status, so snapshots always carry the latest report.
 
 ## Trade-offs and limitations
 

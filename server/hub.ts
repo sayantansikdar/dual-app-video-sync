@@ -388,7 +388,20 @@ export class Hub {
 
   private async listDisplays(): Promise<DisplayStatus[]> {
     const now = this.now();
-    const all = await this.store.listDisplays();
+    const stored = await this.store.listDisplays();
+    // The store is written at most every PERSIST_EVERY_MS; Displays connected to
+    // this instance have a fresher status in memory, so theirs wins. Displays on
+    // other instances come from the store (and are kept live over the bus).
+    const live = new Map<string, DisplayStatus>();
+    for (const c of this.conns.values()) {
+      if (c.role === 'display' && c.status) live.set(c.status.clientId, c.status);
+    }
+    const all = stored.map((d) => {
+      const fresh = live.get(d.clientId);
+      live.delete(d.clientId);
+      return fresh && fresh.connId === d.connId ? { ...fresh } : d;
+    });
+    all.push(...[...live.values()].map((d) => ({ ...d })));
     const keep: DisplayStatus[] = [];
     for (const d of all) {
       if (d.connected && now - d.lastSeen > STALE_AFTER_MS) {

@@ -308,6 +308,21 @@ describe('hub across two instances', () => {
     expect(await store.listDisplays()).toEqual([]);
   });
 
+  it('the snapshot carries each display\'s latest report, not the last persisted one', async () => {
+    const disp = await client(a);
+    await disp.hello('display', 'd-fresh');
+    // Two reports in quick succession: only the first is persisted (throttled).
+    disp.send({ type: 'report', report: report({ positionMs: 1000, sampledAt: Date.now() }) });
+    disp.send({ type: 'report', report: report({ positionMs: 2500, sampledAt: Date.now() }) });
+    await new Promise((r) => setTimeout(r, 100));
+    const snap = await a.hub.snapshot();
+    expect(snap.displays.find((d) => d.clientId === 'd-fresh')?.report?.positionMs).toBe(2500);
+    // A controller joining now sees the same latest value.
+    const ctl = await client(a);
+    const welcome = await ctl.hello('controller', 'ctl-late2');
+    expect(welcome.type === 'welcome' && welcome.displays[0].report?.positionMs).toBe(2500);
+  });
+
   it('a late-joining controller gets the current state and display list in its welcome', async () => {
     const ctl = await client(a);
     await ctl.hello('controller', 'ctl-1');
