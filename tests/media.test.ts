@@ -181,8 +181,12 @@ describe('uploads', () => {
     const ok = await fetch(`${base}/api/videos/${info.id}/poster`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: new Uint8Array(JPEG) });
     expect(ok.status).toBe(200);
     const updated = (await ok.json()) as VideoInfo;
-    expect(updated.poster).toBe(`/api/media/${info.id}.jpg`);
+    expect(updated.poster).toMatch(new RegExp(`^/api/media/${info.id}\\.jpg\\?v=[a-z0-9]+$`));
     expect((await fetch(base + updated.poster)).headers.get('content-type')).toBe('image/jpeg');
+    // Replacing the poster yields a new URL, so immutable caching cannot serve a stale image.
+    await new Promise((r) => setTimeout(r, 5));
+    const again = await fetch(`${base}/api/videos/${info.id}/poster`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: new Uint8Array(JPEG) });
+    expect(((await again.json()) as VideoInfo).poster).not.toBe(updated.poster);
   });
 
   it('answers CORS preflight and enforces the origin allowlist on uploads', async () => {

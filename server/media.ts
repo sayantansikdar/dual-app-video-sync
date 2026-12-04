@@ -141,7 +141,9 @@ export class MediaLibrary {
       if (!(head[0] === 0xff && head[1] === 0xd8)) throw new UploadError(415, 'Poster must be a JPEG.');
     });
     await rename(partPath, finalPath);
-    const next = { ...info, poster: `/api/media/${id}.jpg` };
+    // Versioned URL: files are served as immutable, so a replaced poster must
+    // get a new URL or browsers would keep showing the cached one.
+    const next = { ...info, poster: `/api/media/${id}.jpg?v=${Date.now().toString(36)}` };
     await this.persist(next);
     this.items.set(id, next);
     return next;
