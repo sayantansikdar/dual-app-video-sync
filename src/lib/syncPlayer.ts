@@ -8,6 +8,7 @@ import type { CorrectionKind, DisplayReport, PlayerState } from '../../shared/pr
 import { decide, median, SYNC, updateSeekLatency, updateStartLatency } from '../../shared/sync.js';
 import { getVideo } from '../../shared/videos.js';
 import { createTicker, type Ticker } from './ticker.js';
+import { appPath } from './paths.js';
 
 const TICK_MS = 250;
 const DRIFT_WINDOW = 3;
@@ -372,7 +373,7 @@ export class SyncPlayer {
       return;
     }
     this.video.pause();
-    this.video.src = info.src;
+    this.video.src = appPath(info.src);
     this.video.playbackRate = 1;
     this.video.load();
     this.onEvent({ kind: 'load', driftMs: null, detail: `loading ${info.title}` });

@@ -1,0 +1,20 @@
+# Render Blueprint for the realtime server (WebSocket /api/ws + /api/state).
+# One free instance: in-memory authoritative state is correct for a single
+# process. To run more than one instance, add a Redis and set REDIS_URL.
+services:
+  - type: web
+    name: dual-app-video-sync
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # Browser origins allowed to open the WebSocket. Pages served by this
+      # server itself are always allowed.
+      - key: ALLOWED_ORIGINS
+        value: https://sayantansikdar.github.io,http://localhost:5173,http://localhost:3000

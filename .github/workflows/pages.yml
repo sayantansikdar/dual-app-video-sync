@@ -1,0 +1,55 @@
+name: Frontend to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Build
+        run: npm run build
+        env:
+          # Project sites are served from /<repo>/.
+          BASE_PATH: /${{ github.event.repository.name }}/
+          # Realtime server; set the WS_URL repository variable to override.
+          VITE_WS_URL: ${{ vars.WS_URL || 'wss://dual-app-video-sync.onrender.com/api/ws' }}
+      # Pages has no rewrites. Real files for the fixed routes return 200;
+      # 404.html serves the SPA for everything else (e.g. /display/<id>).
+      - name: SPA routes
+        run: |
+          for route in controller display; do
+            mkdir -p "dist/$route" && cp dist/index.html "dist/$route/index.html"
+          done
+          cp dist/index.html dist/404.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

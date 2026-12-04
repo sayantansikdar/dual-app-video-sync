@@ -317,3 +317,32 @@ describe('hub across two instances', () => {
     expect(welcome.type === 'welcome' && welcome.displays.map((d) => d.clientId)).toEqual(['d-1']);
   });
 });
+
+describe('origin allowlist', () => {
+  const connectWithOrigin = (url: string, origin: string) =>
+    new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(url, { headers: { origin } });
+      ws.once('open', () => {
+        ws.close();
+        resolve(true);
+      });
+      ws.once('error', () => resolve(false));
+    });
+
+  afterEach(() => {
+    delete process.env.ALLOWED_ORIGINS;
+  });
+
+  it('accepts listed origins and refuses others when ALLOWED_ORIGINS is set', async () => {
+    process.env.ALLOWED_ORIGINS = 'https://sayantansikdar.github.io, http://localhost:5173/';
+    expect(await connectWithOrigin(a.url, 'https://sayantansikdar.github.io')).toBe(true);
+    expect(await connectWithOrigin(a.url, 'http://localhost:5173')).toBe(true);
+    expect(await connectWithOrigin(a.url, 'https://evil.example')).toBe(false);
+    // Pages served by the server itself (same host) are always allowed.
+    expect(await connectWithOrigin(a.url, `http://${new URL(a.url).host}`)).toBe(true);
+  });
+
+  it('allows any origin when no allowlist is configured', async () => {
+    expect(await connectWithOrigin(a.url, 'https://anywhere.example')).toBe(true);
+  });
+});

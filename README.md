@@ -2,8 +2,9 @@
 
 One **Controller** drives video playback on any number of **Displays** (tabs, windows or devices). A server-side coordination layer holds the authoritative playback state; every Display measures how far it is from where it *should* be and corrects itself, and the Controller shows that drift per Display in milliseconds.
 
-- **Live:** https://dual-app-video-sync.vercel.app (`/controller`, `/display`)
-- **Stack:** TypeScript end to end. React + Vite SPA, a `ws` WebSocket server running as a Vercel Function, Redis for shared state across function instances (in-memory locally).
+- **Live:** https://sayantansikdar.github.io/dual-app-video-sync/ (`/controller`, `/display`)
+- **Hosting:** the frontend is static on GitHub Pages (built by `.github/workflows/pages.yml`); the realtime server is one Node process on Render (`render.yaml`). The first visit after the server has been idle can take up to a minute while Render's free tier wakes it; the UI says so while it waits.
+- **Stack:** TypeScript end to end. React + Vite SPA and a `ws` WebSocket server. State lives in server memory, with an optional Redis store for running several server instances.
 
 ![Controller](docs/controller.png)
 
@@ -19,8 +20,8 @@ Open http://localhost:5173, click **Open controller**, then **Open display** two
 ```bash
 npm test             # 44 unit + integration tests (vitest)
 npm run typecheck
-npm run build && npm start   # production build served by one Node process on :3000
-REDIS_URL=redis://... npm start   # same, with shared Redis state
+npm run build && npm start   # production build + realtime server in one Node process on :3000
+REDIS_URL=redis://... npm start   # same, with state in Redis (for several instances)
 ```
 
 Controller shortcuts: `Space` play/pause, `←/→` ±5 s, `J/L` ±1 s, `Home` restart. Display: `H` HUD, `F` fullscreen, `M` mute.
@@ -43,7 +44,11 @@ Controller shortcuts: `Space` play/pause, `←/→` ±5 s, `J/L` ±1 s, `Home` r
                                      state hash (version CAS via Lua) · display hashes · channel
 ```
 
-**Why this shape.** Vercel Functions can hold WebSockets, but a new connection is not guaranteed to land on the same instance as earlier ones: the Controller and a Display may well be served by different processes. Keeping the authoritative state in process memory would then be a correctness bug, not just a scaling limit. So the Hub is stateless apart from caches: the source of truth is the store, every state change is a compare-and-set on a version number, and every event goes through a pub/sub bus that **all** instances (including the sender) consume, so there is exactly one delivery path. Locally the same code runs against an in-memory store and an in-process bus. `tests/hub.test.ts` runs two Hubs against one store with the Controller on one and the Displays on the other, i.e. the production topology.
+**Why this shape.** GitHub Pages can only serve static files, so the coordination layer runs as a separate long-lived Node process, and the frontend is built with that server's URL (`VITE_WS_URL`). One process is the simplest correct design: its memory *is* the authoritative state, and there is nothing to keep consistent.
+
+The Hub is still written so it does not depend on being alone. The source of truth is a `Store`, every state change is a compare-and-set on a version number, and every event goes through a pub/sub bus that **all** instances (including the sender) consume, so there is exactly one delivery path. With the in-memory store that bus is an in-process emitter. Setting `REDIS_URL` swaps in `RedisStore` (Lua compare-and-set and Redis pub/sub), and several server instances behind a load balancer then share one session. `tests/hub.test.ts` runs two Hubs against one store, with the Controller on one and the Displays on the other, to prove that path.
+
+A single Next.js app would also have worked, but static hosting rules out its server side anyway, and a plain Vite SPA plus one Node server keeps the realtime path explicit and identical between local and deployed.
 
 A single Next.js app would also have worked, but Next has no first-class WebSocket upgrade API; a plain Vite SPA plus one Node function keeps the realtime path explicit and identical between local and deployed.
 
@@ -121,7 +126,7 @@ Measured locally (two Chrome Displays, sync-pattern clip): steady-state drift ±
 
 ## Imperfect networks
 
-- **Reconnects are routine:** Vercel closes a WebSocket when the function hits its max duration (300 s here). The client reconnects with exponential backoff (250 ms → 5 s, ±30 % jitter), retries immediately on `online` and on tab-visible, and re-sends `hello`. The Display keeps playing from the last known state and clock offset the whole time and shows a "Reconnecting" banner. The server always sends the current state in `welcome`.
+- **Reconnects are routine:** hosts restart and proxies drop idle connections, and the free server sleeps when unused. The client reconnects with exponential backoff (250 ms → 5 s, ±30 % jitter), retries immediately on `online` and on tab-visible, and re-sends `hello`. The Display keeps playing from the last known state and clock offset the whole time and shows a "Reconnecting" banner. The server always sends the current state in `welcome`.
 - **Half-open sockets** (sleep, NAT timeout, instance gone): the client treats a ping unanswered for 10 s as dead. This is deliberately measured from the unanswered ping rather than from the last message, because background tabs may run timers only once a minute and would otherwise kill healthy sockets. The server pings every 10 s and terminates silent sockets.
 - **Disconnect vs reconnect races:** a Display record stores its current `connId`; the close of an old socket marks it offline only if it is still the current connection (atomic in Redis). Controllers merge updates by connection age and recency (`src/lib/mergeDisplay.ts`), and treat a connected Display silent for > 4 s as *stale*.
 - **Lost pub/sub messages:** each instance re-reads the state every 5 s and on every new connection; Display records are re-persisted every 3 s.
@@ -143,14 +148,14 @@ JSON over one WebSocket at `/api/ws` (`shared/protocol.ts`):
 | `resync / identify / forget {clientId}` (controller) | `display {status}`, `display-removed` (to controllers) |
 | | `resync`, `identify` (to one display) |
 
-`GET /api/state` returns the authoritative state and all known Displays as JSON, and `GET /api/health` reports which store is active.
+`GET /api/state` returns the authoritative state and all known Displays as JSON, and `GET /api/health` reports which store is active (both CORS-open, read-only). Browser WebSocket origins can be restricted with `ALLOWED_ORIGINS`.
 
 ## Project layout
 
 ```
 shared/     playback model, protocol, correction policy, clock sync, video catalog (used by both sides)
 server/     hub (connection + command logic), stores (memory, Redis), http/ws glue, local server
-api/        Vercel Functions: ws.ts (WebSocket), state.ts, health.ts
+render.yaml Render blueprint for the realtime server; .github/workflows/pages.yml builds the frontend for Pages
 src/        React app: pages/Controller, pages/Display, lib/syncPlayer, lib/realtime, lib/useSession
 tests/      playback + policy + clock unit tests, two-instance WebSocket integration tests
 scripts/    make-videos.sh: generates the timecoded test clips with ffmpeg
@@ -158,6 +163,7 @@ scripts/    make-videos.sh: generates the timecoded test clips with ffmpeg
 
 ## Trade-offs and limitations
 
+- **Free hosting sleeps.** Render's free instance stops after ~15 idle minutes; the next connection waits for it to boot. A paid instance (or any always-on host) removes this, and no code changes are needed.
 - **Single session.** One global session; rooms would be a `sessionId` prefix on every key and channel.
 - **No authentication.** Anyone with the URL can control playback. A shared secret on `hello` for the controller role would be the first step.
 - **Last writer wins** between concurrent Controllers. Commands are serialised and versioned, but a Controller does not say "seek relative to the version I saw".

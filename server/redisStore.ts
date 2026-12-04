@@ -31,8 +31,8 @@ end
 return 0`;
 
 /**
- * Redis-backed store for multi-instance deployments (Vercel Functions give no
- * guarantee that two WebSocket connections land on the same instance).
+ * Redis-backed store for running several server instances behind a load
+ * balancer, where two WebSocket connections may land on different instances.
  *
  *   {prefix}state            hash  version, json            authoritative state
  *   {prefix}displays         set   client IDs

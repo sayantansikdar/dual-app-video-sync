@@ -8,6 +8,8 @@ import { randomId } from '../lib/ids.js';
 import { SyncPlayer, type Diagnostics, type SyncEvent } from '../lib/syncPlayer.js';
 import { createTicker } from '../lib/ticker.js';
 import { useSession } from '../lib/useSession.js';
+import { appPath } from '../lib/paths.js';
+import { useSlowConnect } from '../lib/useSlowConnect.js';
 
 const REPORT_EVERY_MS = 1000;
 const MIN_REPORT_GAP_MS = 150;
@@ -34,6 +36,7 @@ export function Display({ clientId }: { clientId: string }) {
 
   const session = useSession({ role: 'display', clientId, onState, onServerSignal });
   const { client, connection, state, clock, storeMode } = session;
+  const slowConnect = useSlowConnect(connection);
 
   const sendReport = useCallback(
     (force = false) => {
@@ -216,6 +219,7 @@ export function Display({ clientId }: { clientId: string }) {
         <div className="overlay">
           <div className="spinner" />
           <p>Connecting as {clientId}…</p>
+          {slowConnect && <p className="muted small">Waking up the realtime server. It runs on a free tier that sleeps when idle, so the first connection can take up to a minute.</p>}
         </div>
       )}
 
@@ -238,7 +242,7 @@ export function Display({ clientId }: { clientId: string }) {
             <button className="btn btn-primary" onClick={() => client.reconnect()}>
               Take over here
             </button>
-            <a className="btn" href={`/display/${randomId('d')}`}>
+            <a className="btn" href={appPath(`/display/${randomId('d')}`)}>
               Open as a new display
             </a>
           </div>

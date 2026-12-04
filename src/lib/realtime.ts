@@ -27,11 +27,23 @@ const WATCHDOG_MS = 10_000;
 const BACKOFF_BASE_MS = 250;
 const BACKOFF_MAX_MS = 5_000;
 
-function wsUrl(): string {
+/**
+ * The realtime server. Same origin by default (local dev, or the Node server
+ * serving the built app); VITE_WS_URL points a statically hosted frontend
+ * (GitHub Pages) at a separately hosted server.
+ */
+export function wsUrl(): string {
   const override = import.meta.env.VITE_WS_URL as string | undefined;
   if (override) return override;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}${WS_PATH}`;
+}
+
+/** HTTP origin of the realtime server, for /api/health and /api/state. */
+export function serverHttpOrigin(): string {
+  const url = new URL(wsUrl());
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+  return url.origin;
 }
 
 /**
@@ -40,7 +52,7 @@ function wsUrl(): string {
  * retry when the browser comes back online or the tab becomes visible, and a
  * continuously refreshed clock offset to the server.
  *
- * Vercel closes WebSockets when a function reaches its max duration, so
+ * Hosts restart, proxies drop idle sockets and free instances sleep, so
  * reconnecting is routine, not exceptional: callers keep working from the last
  * known state and clock offset while disconnected.
  */

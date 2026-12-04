@@ -1,10 +1,18 @@
+import { useEffect } from 'react';
 import { Icon } from '../components/Icon.js';
 import { randomId } from '../lib/ids.js';
+import { appPath, appUrl } from '../lib/paths.js';
+import { serverHttpOrigin } from '../lib/realtime.js';
 
 export function Home() {
+  // Wake the realtime server (free hosting sleeps when idle) while the visitor
+  // reads this page, so the controller connects without the boot delay.
+  useEffect(() => {
+    fetch(`${serverHttpOrigin()}/api/health`, { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+  }, []);
   const openDisplays = (n: number) => {
     for (let i = 0; i < n; i++) {
-      window.open(`/display/${randomId('d')}`, '_blank', `popup,width=800,height=500,left=${80 + i * 60},top=${80 + i * 60}`);
+      window.open(appPath(`/display/${randomId('d')}`), '_blank', `popup,width=800,height=500,left=${80 + i * 60},top=${80 + i * 60}`);
     }
   };
   return (
@@ -19,19 +27,19 @@ export function Home() {
           server clock and corrects itself.
         </p>
         <div className="home-actions">
-          <a className="btn btn-primary btn-lg" href="/controller">
+          <a className="btn btn-primary btn-lg" href={appPath('/controller')}>
             Open controller
           </a>
           <button className="btn btn-lg" onClick={() => openDisplays(2)}>
             <Icon name="external" /> Open 2 display windows
           </button>
-          <a className="btn btn-lg" href="/display" target="_blank" rel="noreferrer">
+          <a className="btn btn-lg" href={appPath('/display')} target="_blank" rel="noreferrer">
             <Icon name="display" /> Open one display
           </a>
         </div>
         <ol className="home-steps">
           <li>Open the controller in this tab.</li>
-          <li>Open two or more displays (other windows, tabs, or devices: <code>{location.origin}/display</code>).</li>
+          <li>Open two or more displays (other windows, tabs, or devices: <code>{appUrl('/display')}</code>).</li>
           <li>Pick a clip, press play, scrub the timeline. Watch drift per display on the controller.</li>
           <li>Throttle a display (DevTools, Network: Slow 3G) or background it and watch it correct.</li>
         </ol>

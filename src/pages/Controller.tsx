@@ -27,6 +27,8 @@ import { sessionId } from '../lib/ids.js';
 import { SyncPlayer } from '../lib/syncPlayer.js';
 import { useSession } from '../lib/useSession.js';
 import { useServerNow } from '../lib/useServerNow.js';
+import { appPath, appUrl } from '../lib/paths.js';
+import { useSlowConnect } from '../lib/useSlowConnect.js';
 
 const HISTORY = 90;
 const LOG_LIMIT = 200;
@@ -98,6 +100,7 @@ export function Controller() {
   serverNowRef.current = session.serverNow;
   const { state, connection, displays, clock, storeMode } = session;
   const now = useServerNow(session.serverNow, 30);
+  const slowConnect = useSlowConnect(connection);
 
   const run = useCallback(
     async (command: Command, label: string) => {
@@ -164,7 +167,7 @@ export function Controller() {
   const spread = drifts.length > 1 ? Math.max(...drifts) - Math.min(...drifts) : null;
 
   const openDisplay = () => {
-    window.open('/display', '_blank', 'popup,width=960,height=600');
+    window.open(appPath('/display'), '_blank', 'popup,width=960,height=600');
   };
 
   return (
@@ -222,7 +225,7 @@ export function Controller() {
                     aria-pressed={active}
                   >
                     <span className="clip-thumb">
-                      <img src={v.poster} alt="" loading="lazy" />
+                      <img src={appPath(v.poster)} alt="" loading="lazy" />
                       <span className="clip-dur">{shortTime(v.durationMs)}</span>
                       {active && <span className="clip-onair">ON AIR</span>}
                     </span>
@@ -300,7 +303,7 @@ export function Controller() {
                   <button className="btn" onClick={openDisplay}>
                     <Icon name="display" /> Open a display window
                   </button>
-                  <p className="muted small">Or open <code>{location.origin}/display</code> on any device.</p>
+                  <p className="muted small">Or open <code>{appUrl('/display')}</code> on any device.</p>
                 </div>
               )}
               {list.map((d) => (
@@ -337,6 +340,12 @@ export function Controller() {
       />
 
       {flash && <div className={`toast toast-${flash.level}`}>{flash.text}</div>}
+      {slowConnect && (
+        <div className="wake-banner" role="status">
+          <div className="spinner spinner-sm" />
+          Waking up the realtime server. It runs on a free tier that sleeps when idle, so the first connection can take up to a minute.
+        </div>
+      )}
     </div>
   );
 }
@@ -378,7 +387,7 @@ function CopyLink() {
       title="Copy a link that opens a new display"
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(`${location.origin}/display`);
+          await navigator.clipboard.writeText(appUrl('/display'));
           setCopied(true);
           setTimeout(() => setCopied(false), 1500);
         } catch {

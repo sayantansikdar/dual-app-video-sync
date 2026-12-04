@@ -8,13 +8,12 @@ import { MemoryStore, type Store } from './store.js';
 export function createStoreFromEnv(): Store {
   const url = process.env.REDIS_URL || process.env.KV_URL;
   if (url) return new RedisStore(url, process.env.REDIS_PREFIX || 'vsync:');
-  if (process.env.VERCEL) {
-    console.warn('[store] REDIS_URL not set: using in-memory state, which is NOT shared between function instances');
-  }
+  // Correct for a single server process (local, or one Render instance). Run
+  // several instances only with REDIS_URL set.
   return new MemoryStore();
 }
 
-// One hub per process (per function instance on Vercel), created lazily.
+// One hub per process, created lazily.
 let hub: Hub | null = null;
 export function getHub(): Hub {
   hub ??= new Hub(createStoreFromEnv());
@@ -27,7 +26,7 @@ export function attachRealtime(server: Server, getHubFn: () => Hub = getHub) {
 
   server.on('upgrade', (req, socket, head) => {
     const path = (req.url ?? '').split('?')[0].replace(/\/+$/, '');
-    if (path !== WS_PATH) {
+    if (path !== WS_PATH || !isAllowedOrigin(req)) {
       socket.destroy();
       return;
     }
@@ -37,6 +36,26 @@ export function attachRealtime(server: Server, getHubFn: () => Hub = getHub) {
   });
 
   return wss;
+}
+
+/**
+ * Optional allowlist (ALLOWED_ORIGINS, comma separated) for browser WebSocket
+ * connections, e.g. the GitHub Pages origin. Pages served by this same server
+ * are always allowed; non-browser clients send no Origin and are allowed.
+ */
+function isAllowedOrigin(req: IncomingMessage): boolean {
+  const list = (process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const origin = req.headers.origin;
+  if (list.length === 0 || !origin) return true;
+  if (list.includes(origin)) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
 }
 
 /** Returns true if the request was an API request and has been answered. */
@@ -72,6 +91,11 @@ export async function respondSnapshot(
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  // Read-only diagnostics, so any origin (e.g. the GitHub Pages frontend) may read them.
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+  });
   res.end(JSON.stringify(body));
 }
