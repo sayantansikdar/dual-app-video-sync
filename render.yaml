@@ -16,5 +16,9 @@ services:
         value: "24"
       # Browser origins allowed to open the WebSocket. Pages served by this
       # server itself are always allowed.
+      # Render sits behind Cloudflare, which overwrites this header with the
+      # real client IP, so per-IP rate limits cannot be spoofed.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: ALLOWED_ORIGINS
         value: https://sayantansikdar.github.io,http://localhost:5173,http://localhost:3000

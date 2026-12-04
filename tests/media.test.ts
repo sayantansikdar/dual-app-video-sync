@@ -16,6 +16,11 @@ import { looksLikeVideo, MediaLibrary } from '../server/media.js';
 import { attachRealtime, handleApiRequest } from '../server/realtime.js';
 import { MemoryStore } from '../server/store.js';
 
+// Functional tests run many requests from one IP; rate limits get their own tests.
+for (const k of ['RATE_UPLOAD', 'RATE_MUTATE', 'RATE_READ', 'RATE_MEDIA', 'RATE_WS_CONNECT', 'RATE_WS_MESSAGE', 'RATE_WS_COMMAND']) {
+  process.env[k] = '100000/1';
+}
+
 /** Minimal ISO-BMFF header ("ftyp" box) padded to `size` bytes. */
 function fakeMp4(size = 4096, fill = 0x2a): Buffer {
   const buf = Buffer.alloc(size, fill);
@@ -94,7 +99,7 @@ describe('uploads', () => {
   it('stores an upload, lists it and pushes the new catalog to controllers', async () => {
     const ctl = await controller();
     const from = ctl.messages.length;
-    const res = await upload(fakeMp4(), { title: '  Launch\u0007 Reel  ' });
+    const res = await upload(fakeMp4(), { title: 'Launch Reel' });
     expect(res.status).toBe(201);
     const info = (await res.json()) as VideoInfo;
     expect(info).toMatchObject({ kind: 'upload', title: 'Launch Reel', durationMs: 12_345, sizeBytes: 4096, mimeType: 'video/mp4' });
@@ -170,6 +175,15 @@ describe('uploads', () => {
     expect((await upload(fakeMp4(), { durationMs: 'abc' })).status).toBe(400);
     expect((await upload(fakeMp4(), { durationMs: 10 })).status).toBe(400);
     expect((await upload(Buffer.alloc(0))).status).toBe(400);
+    // Strict validation: bad titles are rejected, not cleaned up.
+    expect((await upload(fakeMp4(), { title: 'Launch\u0007 Reel' })).status).toBe(400);
+    expect((await upload(fakeMp4(), { title: '  padded  ' })).status).toBe(400);
+    expect((await upload(fakeMp4(), { title: 'x'.repeat(81) })).status).toBe(400);
+    expect((await upload(fakeMp4(), { durationMs: '1e4' })).status).toBe(400);
+    const extra = await fetch(`${base}/api/videos?title=a&durationMs=5000&admin=1`, { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: new Uint8Array(fakeMp4()) });
+    expect(extra.status).toBe(400);
+    expect((await fetch(`${base}/api/videos/../../etc`, { method: 'DELETE' })).status).toBe(404);
+    expect((await fetch(`${base}/api/videos/U-BAD`, { method: 'DELETE' })).status).toBe(400);
     const list = (await (await fetch(`${base}/api/videos`)).json()) as { videos: VideoInfo[] };
     expect(list.videos.filter((v) => v.kind === 'upload')).toEqual([]);
   });

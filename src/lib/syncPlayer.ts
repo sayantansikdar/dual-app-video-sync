@@ -152,7 +152,8 @@ export class SyncPlayer {
       rttMs: null,
       muted: this.video.muted,
       visible: document.visibilityState === 'visible',
-      error: this.lastError,
+      // Matches the server's schema (strings capped at 200 characters).
+      error: this.lastError ? this.lastError.slice(0, 200) : null,
     };
   }
 

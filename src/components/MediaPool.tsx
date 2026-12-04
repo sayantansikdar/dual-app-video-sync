@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { UPLOAD_LIMITS, type VideoInfo } from '../../shared/videos.js';
 import { shortTime } from '../lib/format.js';
 import {
@@ -23,6 +23,7 @@ interface Props {
   onLoad: (video: VideoInfo) => void;
   onLog: (level: 'info' | 'warn' | 'error' | 'cmd', text: string) => void;
   onError: (text: string) => void;
+  onSuccess: (text: string) => void;
 }
 
 interface UploadJob {
@@ -32,11 +33,18 @@ interface UploadJob {
   abort: AbortController;
 }
 
-export function MediaPool({ videos, onAirId, canLoad, onLoad, onLog, onError }: Props) {
+export function MediaPool({ videos, onAirId, canLoad, onLoad, onLog, onError, onSuccess }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [job, setJob] = useState<UploadJob | null>(null);
   const [dragging, setDragging] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  // Removing deletes the file for every controller, so it takes a second click.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  useEffect(() => {
+    if (!confirming) return;
+    const t = setTimeout(() => setConfirming(null), 4000);
+    return () => clearTimeout(t);
+  }, [confirming]);
 
   // Uploads first (newest first), then the built-in test clips.
   const uploads = videos.filter((v) => v.kind === 'upload');
@@ -64,6 +72,7 @@ export function MediaPool({ videos, onAirId, canLoad, onLoad, onLog, onError }: 
       setJob((j) => j && { ...j, phase: 'finishing', progress: 1 });
       if (probe.poster) await uploadPoster(info.id, probe.poster).catch(() => {}); // a thumbnail is optional
       onLog('info', `Uploaded "${info.title}". Click it to put it on air.`);
+      onSuccess(`Uploaded "${info.title}". Click it in the Media Pool to put it on air.`);
     } catch (err) {
       if (err instanceof UploadAbortedError) onLog('warn', `Upload of "${title}" cancelled`);
       else {
@@ -77,6 +86,11 @@ export function MediaPool({ videos, onAirId, canLoad, onLoad, onLog, onError }: 
   }
 
   async function remove(video: VideoInfo) {
+    if (confirming !== video.id) {
+      setConfirming(video.id);
+      return;
+    }
+    setConfirming(null);
     setRemoving(video.id);
     try {
       await deleteVideo(video.id);
@@ -194,12 +208,20 @@ export function MediaPool({ videos, onAirId, canLoad, onLoad, onLog, onError }: 
               </button>
               {v.kind === 'upload' && (
                 <button
-                  className="ibtn clip-remove"
+                  className={`ibtn clip-remove ${confirming === v.id ? 'is-confirming' : ''}`}
                   onClick={() => remove(v)}
                   disabled={active || removing === v.id}
-                  title={active ? 'On air: load another video before removing it' : 'Remove this upload'}
+                  title={
+                    active
+                      ? 'On air: load another video before removing it'
+                      : confirming === v.id
+                        ? 'Click again to remove it for everyone'
+                        : 'Remove this upload'
+                  }
+                  aria-label={confirming === v.id ? `Confirm removing ${v.title}` : `Remove ${v.title}`}
                 >
                   <Icon name="trash" />
+                  {confirming === v.id && <span>Remove?</span>}
                 </button>
               )}
             </li>

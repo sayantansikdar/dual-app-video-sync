@@ -12,6 +12,11 @@ import { Hub } from '../server/hub.js';
 import { attachRealtime } from '../server/realtime.js';
 import { MemoryStore } from '../server/store.js';
 
+// Functional tests run many requests from one IP; rate limits get their own tests.
+for (const k of ['RATE_UPLOAD', 'RATE_MUTATE', 'RATE_READ', 'RATE_MEDIA', 'RATE_WS_CONNECT', 'RATE_WS_MESSAGE', 'RATE_WS_COMMAND']) {
+  process.env[k] = '100000/1';
+}
+
 interface Instance {
   hub: Hub;
   server: Server;

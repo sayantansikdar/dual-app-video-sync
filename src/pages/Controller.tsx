@@ -16,7 +16,6 @@ import { MediaPool } from '../components/MediaPool.js';
 import { Sparkline } from '../components/Sparkline.js';
 import {
   ago,
-  browserName,
   driftSeverity,
   liveness,
   shortTime,
@@ -71,7 +70,7 @@ export function Controller() {
       const was = lastConnected.current.get(d.clientId);
       if (was !== d.connected) {
         lastConnected.current.set(d.clientId, d.connected);
-        if (d.connected) addLog('info', `${d.clientId} connected (${browserName(d.userAgent)})`);
+        if (d.connected) addLog('info', `${d.clientId} connected (${d.browser})`);
         else if (was) addLog('warn', `${d.clientId} disconnected`);
       }
       const c = d.report?.lastCorrection;
@@ -173,6 +172,9 @@ export function Controller() {
 
   return (
     <div className="studio">
+      <a className="skip-link" href="#transport">
+        Skip to playback controls
+      </a>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden />
@@ -216,6 +218,7 @@ export function Controller() {
           onLoad={(v) => run({ action: 'load', videoId: v.id }, `Load "${v.title}"`)}
           onLog={addLog}
           onError={(text) => setFlash({ text, level: 'error' })}
+          onSuccess={(text) => setFlash({ text, level: 'ok' })}
         />
 
         <section className="panel viewer" aria-label="Program monitor">
@@ -225,7 +228,7 @@ export function Controller() {
             <StatusBadge state={state} now={now} />
           </div>
           <PreviewMonitor state={state} serverNow={session.serverNow} />
-          <div className="transport">
+          <div className="transport" id="transport" tabIndex={-1}>
             <div className="tc-block">
               <div className="tc-main">{timecode(expected)}</div>
               <div className="tc-sub">
@@ -358,22 +361,24 @@ function SummaryStat({ label, value, severity = 'none' }: { label: string; value
 }
 
 function CopyLink() {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const url = appUrl('/display');
   return (
     <button
       className="btn"
-      title="Copy a link that opens a new display"
+      title={status === 'failed' ? `Copy blocked by the browser. The link is ${url}` : 'Copy a link that opens a new display'}
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(appUrl('/display'));
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
+          await navigator.clipboard.writeText(url);
+          setStatus('copied');
         } catch {
-          /* clipboard blocked; nothing to do */
+          // Clipboard API blocked (permissions, insecure context): say so instead of failing silently.
+          setStatus('failed');
         }
+        setTimeout(() => setStatus('idle'), 2500);
       }}
     >
-      <Icon name="link" /> {copied ? 'Copied' : 'Display link'}
+      <Icon name="link" /> {status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy blocked' : 'Display link'}
     </button>
   );
 }
@@ -418,6 +423,8 @@ function SeekInput({ duration, disabled, onSeek }: { duration: number; disabled:
   return (
     <form className="seek-form" onSubmit={submit}>
       <input
+        aria-invalid={error}
+        aria-describedby={error ? 'seek-error' : undefined}
         className={`seek-input ${error ? 'has-error' : ''}`}
         value={value}
         onChange={(e) => {
@@ -431,6 +438,11 @@ function SeekInput({ duration, disabled, onSeek }: { duration: number; disabled:
       <button className="btn" disabled={disabled || !value}>
         Seek
       </button>
+      {error && (
+        <span className="seek-error" id="seek-error" role="alert">
+          Enter a time from 0:00 to {shortTime(duration)}, e.g. 1:05 or 65.5
+        </span>
+      )}
     </form>
   );
 }
@@ -512,7 +524,7 @@ function DisplayCard({
         </dd>
         <dt>Client</dt>
         <dd>
-          {browserName(d.userAgent)} · v{r?.appliedVersion ?? '—'}
+          {d.browser} · v{r?.appliedVersion ?? '—'}
           {r && !r.visible && <span className="badge badge-warn small">HIDDEN TAB</span>}
           {r && !r.muted && <span className="badge small">AUDIO</span>}
         </dd>

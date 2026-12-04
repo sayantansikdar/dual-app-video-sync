@@ -22,7 +22,7 @@ npm run dev          # Vite on :5173, realtime server on :8787 (in-memory store)
 Open http://localhost:5173, click **Open controller**, then **Open display** two or more times (or open `http://localhost:5173/display` anywhere). Put two Displays side by side: the clips carry a burned-in timecode, a sweeping bar and a beep every second, so sync can be judged by eye and ear, not just by the numbers.
 
 ```bash
-npm test             # 57 unit + integration tests (vitest)
+npm test             # 75 unit + integration tests (vitest)
 npm run typecheck
 npm run build && npm start   # production build + realtime server in one Node process on :3000
 REDIS_URL=redis://... npm start   # same, with state in Redis (for several instances)
@@ -174,9 +174,33 @@ shared/     playback model, protocol, correction policy, clock sync, video catal
 server/     hub (connection + command logic), stores (memory, Redis), media library (uploads), http/ws glue, local server
 render.yaml Render blueprint for the realtime server; .github/workflows/pages.yml builds the frontend for Pages
 src/        React app: pages/Controller, pages/Display, lib/syncPlayer, lib/realtime, lib/useSession
-tests/      playback + policy + clock unit tests, two-instance WebSocket integration tests, upload pipeline tests
+tests/      playback, policy, clock, two-instance WebSocket, upload pipeline and security tests
 scripts/    make-videos.sh: generates the timecoded test clips with ffmpeg
 ```
+
+## Security
+
+There are no accounts, so there are no passwords, sessions or cookies to protect (see trade-offs). What exists is hardened:
+
+- **Strict input schemas** (`shared/validate.ts`). Every WebSocket message must have exactly the allowed keys with the right types, formats, lengths and ranges, or it is rejected whole; the server only handles objects the parser built, so extra fields (`isAdmin`, `__proto__`) never get through. Upload metadata is held to the same standard: a title with control characters or a malformed duration gets a 400 rather than being cleaned up.
+- **Rate limits per endpoint type** (`server/rateLimit.ts`), all configurable as `N/seconds` in the environment (`.env.example`):
+
+  | Limit | Default | Scope |
+  |---|---|---|
+  | `RATE_UPLOAD` | 8 / 10 min | per IP, strictest (large bodies) |
+  | `RATE_MUTATE` | 60 / min | per IP: posters, deletes |
+  | `RATE_READ` | 120 / min | per IP: `/api/state`, `/api/videos`, `/api/health` |
+  | `RATE_MEDIA` | 1200 / min | per IP: range requests from playing videos |
+  | `RATE_WS_CONNECT` | 40 / min | per IP: socket (re)connects |
+  | `RATE_WS_MESSAGE` | 60 / 10 s | per socket; a socket that keeps flooding is closed (1008) |
+  | `RATE_WS_COMMAND` | 40 / 10 s | per controller; refused commands get an explanatory ack |
+
+  HTTP limits answer `429` with `Retry-After`, and clients that keep hammering while limited get an exponentially growing penalty (1 s, 2 s, 4 s … capped at 5 min) instead of a hard lockout. The client IP comes from the socket unless `CLIENT_IP_HEADER` names a header a trusted edge overwrites (on Render: `cf-connecting-ip`), so it cannot be spoofed with `X-Forwarded-For`.
+- **Uploads**: type allowlist, 200 MB cap enforced while streaming, container signature check (content, not extension), random server-generated file names (the user's file name is never used on disk), storage outside any web root, strict file-name pattern on the serving route (no path traversal), and every media response carries `nosniff` and a sandboxing CSP so even a crafted file opened directly cannot run script.
+- **Headers**: API and media responses send `X-Content-Type-Options`, `Strict-Transport-Security`, `Referrer-Policy`, `X-Frame-Options` and `Content-Security-Policy: default-src 'none'; sandbox`. The frontend ships a CSP `<meta>` (GitHub Pages cannot send headers) allowing only itself and the realtime server; both hosts force HTTPS.
+- **Errors**: clients only ever see short generic messages; full errors go to the server log. Media streams that fail mid-response abort that response instead of crashing the process.
+- **Data minimisation**: the server keeps a browser family ("Chrome"), not the user agent, and internal connection IDs are stripped from the public `/api/state`.
+- **Secrets and dependencies**: no secrets in the tree, the git history or the built bundle (the only build-time value is the public WebSocket URL); `npm audit` reports 0 vulnerabilities.
 
 ## Trade-offs and limitations
 

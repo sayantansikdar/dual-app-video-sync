@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import sirv from 'sirv';
-import { attachRealtime, getHub, handleApiRequest } from './realtime.js';
+import { attachRealtime, getHub, handleApiRequest, sendJson } from './realtime.js';
 
 const port = Number(process.env.PORT ?? (process.env.NODE_ENV === 'production' ? 3000 : 8787));
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -15,9 +15,21 @@ const serveStatic =
     : null;
 
 const server = createServer(async (req, res) => {
-  if (await handleApiRequest(req, res)) return;
-  if (serveStatic) return serveStatic(req, res);
-  res.writeHead(404).end();
+  try {
+    if (await handleApiRequest(req, res)) return;
+    if (serveStatic) return serveStatic(req, res);
+    res.writeHead(404).end();
+  } catch (err) {
+    // Full detail in the server log; the client only ever sees a generic message.
+    console.error('[server] unhandled request error', err);
+    sendJson(res, 500, { error: 'Something went wrong. Please try again.' });
+  }
+});
+
+process.on('unhandledRejection', (err) => console.error('[server] unhandled rejection', err));
+process.on('uncaughtException', (err) => {
+  console.error('[server] uncaught exception, exiting so the platform restarts cleanly', err);
+  process.exit(1);
 });
 
 attachRealtime(server);

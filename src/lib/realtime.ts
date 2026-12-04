@@ -124,7 +124,7 @@ export class RealtimeClient {
           type: 'hello',
           role: this.opts.role,
           clientId: this.opts.clientId,
-          userAgent: navigator.userAgent,
+          userAgent: navigator.userAgent.slice(0, 512),
         } satisfies ClientMessage),
       );
       this.pingBurst();

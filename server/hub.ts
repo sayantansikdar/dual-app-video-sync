@@ -11,6 +11,7 @@ import {
   type PlaybackState,
 } from '../shared/playback.js';
 import {
+  browserName,
   CLOSE_REPLACED,
   isValidClientId,
   MAX_MESSAGE_BYTES,
@@ -22,6 +23,8 @@ import {
 } from '../shared/protocol.js';
 import { BUILTIN_VIDEOS, getBuiltinVideo, type VideoInfo } from '../shared/videos.js';
 import type { MediaLibrary } from './media.js';
+import { parseClientMessage } from '../shared/validate.js';
+import { Limits } from './rateLimit.js';
 import type { BusEvent, Store } from './store.js';
 
 const HEARTBEAT_MS = 10_000;
@@ -34,6 +37,8 @@ const STALE_AFTER_MS = 15_000;
 /** Offline Displays are dropped from the list after this long. */
 const FORGET_OFFLINE_AFTER_MS = 30 * 60_000;
 const CAS_ATTEMPTS = 8;
+/** Invalid or rate-limited messages tolerated per connection before closing it. */
+const MAX_REJECTED = 200;
 
 interface Conn {
   id: string;
@@ -41,7 +46,12 @@ interface Conn {
   role: Role | null;
   clientId: string | null;
   alive: boolean;
-  userAgent: string;
+  /** Browser family only ("Chrome"); the full user agent is not kept. */
+  browser: string;
+  limits: ReturnType<typeof Limits.forConnection>;
+  /** Rejected messages on this connection (invalid or rate limited). */
+  rejected: number;
+  lastRejectNoticeAt: number;
   /** Messages are handled strictly in order, one at a time, per connection. */
   queue: Promise<void>;
   status: DisplayStatus | null;
@@ -141,8 +151,11 @@ export class Hub {
       role: null,
       clientId: null,
       alive: true,
-      userAgent: userAgent.slice(0, 200),
+      browser: browserName(userAgent),
       queue: Promise.resolve(),
+      limits: Limits.forConnection(),
+      rejected: 0,
+      lastRejectNoticeAt: 0,
       status: null,
       lastPersistAt: 0,
       helloTimer: null,
@@ -159,20 +172,27 @@ export class Hub {
     ws.on('close', () => this.onClose(conn));
     ws.on('message', (data, isBinary) => {
       conn.alive = true;
-      if (isBinary) return;
+      if (!conn.limits.messages.take('msg').ok) return this.reject(conn, 'rate limited');
+      if (isBinary) return this.reject(conn, 'binary frames are not accepted');
       const raw = data.toString();
-      if (raw.length > MAX_MESSAGE_BYTES) return;
-      let msg: ClientMessage;
+      if (raw.length > MAX_MESSAGE_BYTES) return this.reject(conn, 'message too large');
+      let json: unknown;
       try {
-        msg = JSON.parse(raw);
+        json = JSON.parse(raw);
       } catch {
-        return this.send(conn, { type: 'error', error: 'invalid JSON' });
+        return this.reject(conn, 'invalid message');
       }
-      if (!msg || typeof msg !== 'object') return;
+      // Only objects built by the strict schema are ever handled.
+      const msg = parseClientMessage(json);
+      if (!msg) {
+        // A connection that cannot even introduce itself correctly is closed.
+        if (!conn.role && (json as { type?: unknown })?.type === 'hello') return conn.ws.close(4000, 'invalid hello');
+        return this.reject(conn, 'invalid message');
+      }
       // Clock pings are answered immediately, never queued behind storage I/O:
       // queueing would delay the reply asymmetrically and bias the offset.
       if (msg.type === 'ping') {
-        if (typeof msg.t0 === 'number') this.send(conn, { type: 'pong', t0: msg.t0, serverTime: this.now() });
+        this.send(conn, { type: 'pong', t0: msg.t0, serverTime: this.now() });
         return;
       }
       conn.queue = conn.queue
@@ -219,7 +239,7 @@ export class Hub {
     if (conn.helloTimer) clearTimeout(conn.helloTimer);
     conn.role = msg.role;
     conn.clientId = msg.clientId;
-    if (typeof msg.userAgent === 'string') conn.userAgent = msg.userAgent.slice(0, 200);
+    if (msg.userAgent) conn.browser = browserName(msg.userAgent);
 
     const state = await this.loadState();
     this.adoptState(state);
@@ -233,7 +253,7 @@ export class Hub {
         connectedAt: now,
         lastSeen: now,
         disconnectedAt: null,
-        userAgent: conn.userAgent,
+        browser: conn.browser,
         report: null,
         driftMs: null,
       };
@@ -257,7 +277,10 @@ export class Hub {
   }
 
   private async onCommand(conn: Conn, commandId: string, command: Command) {
-    if (typeof commandId !== 'string' || !command || typeof command !== 'object') return;
+    const limited = conn.limits.commands.take('cmd');
+    if (!limited.ok) {
+      return this.send(conn, { type: 'ack', commandId, ok: false, error: 'Too many commands, slow down.' });
+    }
     for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
       const current = await this.loadState();
       let next: PlaybackState;
@@ -284,7 +307,7 @@ export class Hub {
   }
 
   private async onReport(conn: Conn, report: DisplayReport) {
-    if (!conn.status || !isPlausibleReport(report)) return;
+    if (!conn.status) return;
     const now = this.now();
     conn.status = {
       ...conn.status,
@@ -396,6 +419,23 @@ export class Hub {
     }
   }
 
+  /**
+   * Drops a bad or excess message. The client hears about it at most once a
+   * second; a connection that keeps misbehaving is closed (policy violation).
+   */
+  private reject(conn: Conn, reason: string) {
+    conn.rejected++;
+    if (conn.rejected > MAX_REJECTED) {
+      conn.ws.close(1008, 'too many invalid or excess messages');
+      return;
+    }
+    const now = this.now();
+    if (now - conn.lastRejectNoticeAt >= 1000) {
+      conn.lastRejectNoticeAt = now;
+      this.send(conn, { type: 'error', error: reason });
+    }
+  }
+
   private send(conn: Conn, msg: ServerMessage) {
     if (conn.ws.readyState === conn.ws.OPEN) conn.ws.send(JSON.stringify(msg));
   }
@@ -414,15 +454,4 @@ export class Hub {
     for (const c of this.conns.values()) c.ws.terminate();
     this.conns.clear();
   }
-}
-
-function isPlausibleReport(r: DisplayReport): boolean {
-  return (
-    !!r &&
-    typeof r === 'object' &&
-    Number.isFinite(r.positionMs) &&
-    Number.isFinite(r.sampledAt) &&
-    Number.isFinite(r.appliedVersion) &&
-    typeof r.playerState === 'string'
-  );
 }

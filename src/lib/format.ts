@@ -49,15 +49,6 @@ export function ago(ms: number): string {
   return m < 60 ? `${m}m ago` : `${Math.round(m / 60)}h ago`;
 }
 
-export function browserName(ua: string): string {
-  if (/Edg\//.test(ua)) return 'Edge';
-  if (/OPR\//.test(ua)) return 'Opera';
-  if (/Firefox\//.test(ua)) return 'Firefox';
-  if (/Chrome\//.test(ua)) return 'Chrome';
-  if (/Safari\//.test(ua)) return 'Safari';
-  return ua ? 'Browser' : '—';
-}
-
 function pad(n: number) {
   return String(n).padStart(2, '0');
 }

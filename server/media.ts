@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, type ReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UPLOAD_LIMITS, UPLOAD_TYPES, type VideoInfo } from '../shared/videos.js';
+import { SECURITY_HEADERS } from './headers.js';
 
 export class UploadError extends Error {
   constructor(
@@ -161,16 +162,17 @@ export class MediaLibrary {
 
   /** Serves an uploaded file with HTTP range support (needed for seeking). */
   async serve(req: IncomingMessage, res: ServerResponse, file: string): Promise<void> {
-    if (!FILE_RE.test(file)) return void res.writeHead(404).end();
+    if (!FILE_RE.test(file)) return void res.writeHead(404, SECURITY_HEADERS).end();
     const path = join(this.dir, file);
     let size: number;
     try {
       size = (await stat(path)).size;
     } catch {
-      return void res.writeHead(404).end();
+      return void res.writeHead(404, SECURITY_HEADERS).end();
     }
     const type = CONTENT_TYPES[file.split('.').pop()!] ?? 'application/octet-stream';
     const headers = {
+      ...SECURITY_HEADERS,
       'content-type': type,
       'accept-ranges': 'bytes',
       // IDs are random and never reused, so a file never changes.
@@ -189,16 +191,16 @@ export class MediaLibrary {
         end = size - 1;
       }
       if (start > end || start >= size) {
-        return void res.writeHead(416, { 'content-range': `bytes */${size}` }).end();
+        return void res.writeHead(416, { ...SECURITY_HEADERS, 'content-range': `bytes */${size}` }).end();
       }
       res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
       if (req.method === 'HEAD') return void res.end();
-      createReadStream(path, { start, end }).pipe(res);
+      pipeFile(createReadStream(path, { start, end }), res);
       return;
     }
     res.writeHead(200, { ...headers, 'content-length': size });
     if (req.method === 'HEAD') return void res.end();
-    createReadStream(path).pipe(res);
+    pipeFile(createReadStream(path), res);
   }
 
   // ------------------------------------------------------------ internals
@@ -295,6 +297,20 @@ export function looksLikeVideo(head: Buffer, mimeType: string): boolean {
     default:
       return false;
   }
+}
+
+/**
+ * The file can vanish between stat() and the read (deleted or evicted while
+ * someone streams it). An unhandled stream error would crash the process, so
+ * the error is logged and only this response is aborted.
+ */
+function pipeFile(stream: ReadStream, res: ServerResponse) {
+  stream.on('error', (err) => {
+    console.error('[media] read failed', err.message);
+    res.destroy();
+  });
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
 }
 
 function fileOf(info: VideoInfo): string {

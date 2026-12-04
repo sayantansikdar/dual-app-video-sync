@@ -38,7 +38,8 @@ export interface DisplayStatus {
   connectedAt: number;
   lastSeen: number;
   disconnectedAt: number | null;
-  userAgent: string;
+  /** Browser family, e.g. "Chrome". The full user agent is not stored or shared. */
+  browser: string;
   report: DisplayReport | null;
   /** reportedPosition - expectedPosition(authoritativeState, sampledAt). */
   driftMs: number | null;
@@ -85,4 +86,13 @@ export const WS_PATH = '/api/ws';
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 export function isValidClientId(id: unknown): id is string {
   return typeof id === 'string' && CLIENT_ID_RE.test(id);
+}
+
+export function browserName(ua: string): string {
+  if (/Edg\//.test(ua)) return 'Edge';
+  if (/OPR\//.test(ua)) return 'Opera';
+  if (/Firefox\//.test(ua)) return 'Firefox';
+  if (/Chrome\//.test(ua)) return 'Chrome';
+  if (/Safari\//.test(ua)) return 'Safari';
+  return ua ? 'Other' : 'Unknown';
 }

@@ -1,4 +1,5 @@
 import { UPLOAD_LIMITS, UPLOAD_TYPES, type VideoInfo } from '../../shared/videos.js';
+export { titleFromFileName } from '../../shared/validate.js';
 import { appPath } from './paths.js';
 import { serverHttpOrigin } from './realtime.js';
 
@@ -157,10 +158,4 @@ export function validateFile(file: File): string | null {
   if (file.size > UPLOAD_LIMITS.MAX_BYTES) return `File is larger than the ${formatBytes(UPLOAD_LIMITS.MAX_BYTES)} limit.`;
   if (file.size === 0) return 'The file is empty.';
   return null;
-}
-
-/** "My Clip_final.mp4" -> "My Clip_final" */
-export function titleFromFileName(name: string): string {
-  const base = name.replace(/\.[^.]+$/, '').trim();
-  return (base || 'Untitled video').slice(0, UPLOAD_LIMITS.MAX_TITLE_LENGTH);
 }

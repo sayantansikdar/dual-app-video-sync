@@ -119,7 +119,7 @@ describe('mergeDisplay', () => {
     connectedAt: 1000,
     lastSeen: 1000,
     disconnectedAt: null,
-    userAgent: '',
+    browser: 'Chrome',
     report: null,
     driftMs: null,
     ...over,
