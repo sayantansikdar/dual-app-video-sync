@@ -3,8 +3,13 @@
 One **Controller** drives video playback on any number of **Displays** (tabs, windows or devices). A server-side coordination layer holds the authoritative playback state; every Display measures how far it is from where it *should* be and corrects itself, and the Controller shows that drift per Display in milliseconds.
 
 - **Live:** https://sayantansikdar.github.io/dual-app-video-sync/ (`/controller`, `/display`)
+- **Demo video (2 min):** https://sayantansikdar.github.io/dual-app-video-sync/demo/SyncDeck-demo.mp4 (recorded against the live deployment; captions explain each step, no audio)
 - **Hosting:** the frontend is static on GitHub Pages (built by `.github/workflows/pages.yml`); the realtime server is one Node process on Render (`render.yaml`). The first visit after the server has been idle can take up to a minute while Render's free tier wakes it; the UI says so while it waits.
 - **Stack:** TypeScript end to end. React + Vite SPA and a `ws` WebSocket server. State lives in server memory, with an optional Redis store for running several server instances.
+
+[![Watch the 2-minute demo](docs/demo-thumbnail.jpg)](https://sayantansikdar.github.io/dual-app-video-sync/demo/SyncDeck-demo.mp4)
+
+The demo shows one Controller and two Displays side by side: connect, play, pause, seek, then **fault injection** (Display A knocked 3 s ahead is fixed by one hard seek; Display B pushed 450 ms behind catches up at 1.08× with no jump), restart, uploading your own video and playing it in sync, the authoritative state and the event log.
 
 ![Controller](docs/controller.png)
 
