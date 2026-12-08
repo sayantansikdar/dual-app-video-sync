@@ -59,8 +59,6 @@ The Hub is still written so it does not depend on being alone. The source of tru
 
 A single Next.js app would also have worked, but static hosting rules out its server side anyway, and a plain Vite SPA plus one Node server keeps the realtime path explicit and identical between local and deployed.
 
-A single Next.js app would also have worked, but Next has no first-class WebSocket upgrade API; a plain Vite SPA plus one Node function keeps the realtime path explicit and identical between local and deployed.
-
 ## The authoritative state
 
 ```ts
